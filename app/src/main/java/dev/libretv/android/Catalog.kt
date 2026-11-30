@@ -23,7 +23,7 @@ import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONException
 
-data class CmsSource(val name: String, val url: String, val id: String = url)
+data class CmsSource(val name: String, val url: String, val id: String = url, val detail: String? = null)
 data class Film(val id: String, val title: String, val year: String, val category: String = "")
 data class Episode(val name: String, val url: String, val explicitLabel: Boolean = true)
 data class PlayLine @JvmOverloads constructor(val name: String, val episodes: List<Episode>, val explicitName: Boolean = true)
@@ -112,13 +112,16 @@ internal data class CatalogDetail(val film: Film?, val lines: List<PlayLine>) {
 
 internal suspend fun loadCatalogDetail(source: CmsSource, id: String): CatalogDetail {
     require(id.isNotBlank()) { "影片标识为空" }
-    val url = catalogUrl(source, mapOf("ids" to id))
+    val url = catalogUrl(source.detail ?: source.url, mapOf("ids" to id))
     val json = fetchCatalog(url)
     return withContext(Dispatchers.Default) { parseCatalogDetail(json, id) }
 }
 
-internal fun catalogUrl(source: CmsSource, parameters: Map<String, String>): HttpUrl {
-    val base = source.url.trim().toHttpUrlOrNull()
+internal fun catalogUrl(source: CmsSource, parameters: Map<String, String>): HttpUrl =
+    catalogUrl(source.url, parameters)
+
+private fun catalogUrl(endpoint: String, parameters: Map<String, String>): HttpUrl {
+    val base = endpoint.trim().toHttpUrlOrNull()
     require(base != null && base.isHttps && base.username.isEmpty() && base.password.isEmpty()) {
         "请输入有效的 HTTPS 点播源地址"
     }

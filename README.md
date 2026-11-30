@@ -2,7 +2,7 @@
 
 LibreTV Android 是面向 Android 手机和平板的原生点播客户端。应用直接访问用户配置的 HTTPS CMS 点播目录与媒体地址，支持多源搜索、选集、播放及本机续播。构建和调试可以在另一台电脑上独立完成。安装后，播放所需网络由 Android 设备提供。
 
-当前构建配置为 **0.6.2（versionCode 14）**。`main` 包含该演练候选之后的三项修订。版本变动和验收状态见[更新日志](updatelog.md)。
+当前构建配置为 **0.6.2（versionCode 14）**。当前源码包含原生界面样式重构和独立详情地址修复，相关变更记录在「未发布」。[更新日志](updatelog.md)
 
 原生客户端以 LibreTV 网页版 v2.21.2 的点播和片源行为为参考。[上游项目](https://github.com/LibreSpark/LibreTV/tree/v2.21.2) · [上游许可证](https://github.com/LibreSpark/LibreTV/blob/v2.21.2/LICENSE)
 
@@ -84,7 +84,9 @@ adb -s emulator-5554 shell am start -W -n dev.libretv.android.debug/dev.libretv.
 
 ## 点播源与首次试用
 
-新装后从空片源列表开始。首页点「添加点播源」或「点播源管理」，可手动输入名称和 HTTPS CMS 接口，或选「从文件导入」。导入支持 UTF-8 JSON 对象与裸数组，文件上限 1 MiB，来源总数上限 100。`detail` 是可选的详情根地址。`isAdult` 接受布尔值，标记为成人的来源默认停用。普通来源默认启用，重导同一端点保留已有名称和启用状态。
+新装后从空片源列表开始。首页点「添加点播源」或「点播源管理」，可手动输入名称和 HTTPS CMS 接口，或选「从文件导入」。导入支持 UTF-8 JSON 对象与裸数组，文件上限 1 MiB，来源总数上限 100。`isAdult` 接受布尔值，标记为成人的来源默认停用。普通来源默认启用，重导同一端点保留已有名称和启用状态。
+
+搜索和片源连通性测试使用 `url`。如果 CMS 将搜索和影片详情分在两个 HTTPS 接口，可在导入文件中用 `detail` 配置详情接口。打开详情、重试、续播和播放地址刷新均通过该接口获取分集。省略 `detail` 时也使用 `url`。
 
 ```json
 {
@@ -107,6 +109,7 @@ adb -s emulator-5554 shell am start -W -n dev.libretv.android.debug/dev.libretv.
 
 | 功能 | 当前行为 |
 |---|---|
+| 界面布局 | 浅色和深色主题跟随系统。窄窗口采用单栏，宽窗口将搜索或影片信息与结果区分栏。有分集时，网格随窗口宽度自适应为 2、3 或 4 列 |
 | 点播源管理 | 从文件预览并确认导入，支持手动添加、测试、改名、启停及删除确认。同一 HTTPS 端点规范化后按稳定标识保存 |
 | 多源搜索 | 逐源展示结果，慢源等待期间可打开已返回的影片。最多 4 个并发请求，每源最多 5 页，全批共享 10 秒搜索截止时间。「各源状态」支持单源重试。搜索缓存约 60 秒，「重新搜索」可绕过缓存 |
 | 内容过滤 | 默认过滤标记为成人的来源及对应分类，可在首页「搜索片源」调整。最近观看采用同一过滤设置 |
@@ -163,6 +166,8 @@ flowchart TD
 
 ## 项目结构
 
+界面使用 Compose Material 3，标题使用 Instrument Serif，正文使用 Source Sans 3，字体和 SIL Open Font License 随应用打包。[主题实现](app/src/main/java/dev/libretv/android/HallmarkTheme.kt) · [Instrument Serif 许可证](app/src/main/assets/font-licenses/instrument-serif.txt) · [Source Sans 3 许可证](app/src/main/assets/font-licenses/source-sans-3.txt)
+
 ```text
 .
 ├── app/
@@ -196,7 +201,7 @@ flowchart TD
 | 本地 JVM | 运行 `:app:testDebugUnitTest`。覆盖 CMS 地址与响应解析、片源导入、分页和搜索超时、影片身份、剧集标签、续播匹配、历史会话等。报告在 `app/build/reports/tests/testDebugUnitTest/index.html` |
 | 静态检查 | 运行 `:app:lintDebug`。报告在 `app/build/reports/lint-results-debug.html` |
 | 装包与离线播放 | 「环境检查」在内存数据库写入并读回测试记录，同时构造并释放 Media3 HLS 媒体源。「播放对照样片」另外验证真实首帧、音轨和播放推进 |
-| 线上点播 | 手动记录片源、影片、线路、集号，分别检查目录响应、详情、媒体清单、分片和播放效果。更换设备或网络时使用同一组来源和节目 |
+| 线上点播 | 手动记录片源、影片、线路和集号，分别检查目录响应、详情、媒体清单、分片和播放效果。若配置了独立详情地址，确认详情请求命中 `detail`，并能加载分集 |
 | 续播与升级 | 设置两集不同位置，并为两个来源保留不同开关。冷启或用同包同签名高版本覆盖后，分别从「最近观看」和搜索详情进入，读取真实集名和起播位置 |
 
 播放器诊断区显示清单、媒体加载、首帧、位置和音轨状态。终端可用 `adb logcat -s LibreTVPlayback:I` 查看播放事件。`audio_output advancing=true` 表明输出时钟推进，真机试听用于确认扬声器或耳机实际有声。
@@ -277,4 +282,4 @@ python3 tools/release.py verify-backup \
 - **继续开发**。克隆仓库，按上文配置 SDK 与 JBR，运行 `debug`。Gradle 缓存、Android Studio 设置和设备列表由新机器重新建立。
 - **迁移自用配置**。将自己的点播源 JSON 通过私人渠道传到新设备，再从「点播源管理」导入。仅克隆源码时，新安装仍使用空库。
 - **保留手机数据**。历史与进度保存在手机的 Room 数据库中，数据库只保存恢复所需的身份和位置，不保存分集媒体地址。Android 备份已关闭。卸载或清除应用数据会移除本机记录。更换开发电脑时，如需在原手机继续覆盖安装，保管并复用原包的签名。正式证书、私钥、密码和私有片源文件需在仓库外单独交接。
-- **当前验证状态**。2026-11-26，macOS Apple Silicon 上从独立检出构建调试 APK 成功，78 项 JVM 测试全部通过，开关核验工具通过 7 组 XML 对照。正式签名恢复、API 35 完整起播、指定旧版覆盖后两集分别续播、真机 Wi‑Fi 与蜂窝各两轮和整集自然结束仍待完成。[更新日志](updatelog.md)
+- **当前验证状态**。2026-11-30，macOS Apple Silicon 上调试 APK 构建成功，78 项 JVM 测试通过，Lint 为 0 错误、20 条警告。新版界面在 API 26、35、36 模拟器实测，独立详情地址修复在 API 35 对照验证了选集、重试、换源、续播和原位覆盖。实体设备的音画输出、真实 Wi‑Fi 与蜂窝和正式签名链仍待验收。[更新日志](updatelog.md)

@@ -33,22 +33,23 @@ internal fun historySourceLabel(entry: WatchRecord, sources: Map<String, StoredS
 @Composable
 internal fun RecentWatchRow(entry: WatchRecord, source: String, enabled: Boolean, open: () -> Unit, delete: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = open, enabled = enabled, modifier = Modifier.weight(1f)) {
+        TextButton(onClick = open, enabled = enabled, modifier = Modifier.weight(1f), shape = HallmarkControlShape) {
             Column(Modifier.fillMaxWidth()) {
                 Text(entry.title, style = MaterialTheme.typography.titleMedium)
                 Text(listOf(entry.year, source, entry.lineName, entry.episodeName).filter { it.isNotBlank() }.joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall)
+                    style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = .82f))
                 val duration = if (entry.durationMs > 0) " / ${watchTime(entry.durationMs)}" else ""
                 Text(if (entry.completed) "已看完" else watchTime(entry.positionMs) + duration)
             }
         }
-        TextButton(onClick = delete) { Text("删除") }
+        TextButton(onClick = delete, shape = HallmarkControlShape) { Text("删除") }
     }
 }
 
 @Composable
 internal fun HistoryConfirmation(title: String, message: String, action: String, confirm: () -> Unit, dismiss: () -> Unit) {
-    AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = { Text(message) },
+    AlertDialog(onDismissRequest = dismiss, shape = HallmarkPanelShape,
+        containerColor = MaterialTheme.colorScheme.surface, title = { Text(title) }, text = { Text(message) },
         confirmButton = { TextButton(onClick = confirm) { Text(action) } },
         dismissButton = { TextButton(onClick = dismiss) { Text("取消") } })
 }
@@ -60,7 +61,8 @@ internal fun EpisodeHistoryActions(state: CatalogState, hit: FilmHit, label: (Wa
     var choosing by remember(hit.ref) { mutableStateOf(false) }
     var target by remember(hit.ref) { mutableStateOf<WatchRecord?>(null) }
     if (records.isNotEmpty()) TextButton(onClick = { choosing = true }) { Text("清除单集进度") }
-    if (choosing) AlertDialog(onDismissRequest = { choosing = false }, title = { Text("选择要清除进度的剧集") },
+    if (choosing) AlertDialog(onDismissRequest = { choosing = false }, shape = HallmarkPanelShape,
+        containerColor = MaterialTheme.colorScheme.surface, title = { Text("选择要清除进度的剧集") },
         text = {
             LazyColumn(Modifier.heightIn(max = 360.dp)) {
                 items(records) { record ->

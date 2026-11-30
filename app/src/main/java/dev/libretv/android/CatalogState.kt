@@ -28,6 +28,8 @@ internal data class FilmHit(val source: CmsSource, val film: Film) {
     val ref get() = VideoRef(source.id, film.id)
 }
 
+private fun StoredSource.toCmsSource() = CmsSource(name, url, id, detail)
+
 internal class CatalogState(app: Application, private val savedState: SavedStateHandle) : SourceManagerState(app) {
     private val history = HistoryStore.open(app)
     private var latestDetail by mutableStateOf<WatchRecord?>(null)
@@ -131,7 +133,7 @@ internal class CatalogState(app: Application, private val savedState: SavedState
             }
             return
         }
-        val hit = FilmHit(CmsSource(source.name, source.url, source.id), Film(entry.vodId, entry.title, entry.year, entry.category))
+        val hit = FilmHit(source.toCmsSource(), Film(entry.vodId, entry.title, entry.year, entry.category))
         open(hit, refresh = true, resume = ref, paused = paused)
     }
     override fun onSourcesChanged() {
@@ -163,7 +165,7 @@ internal class CatalogState(app: Application, private val savedState: SavedState
         if (busy) return
         // Public requests always carry the repository's stable source ID.
         val targets = managerRows.filter { it.enabled && (!filterAdult || !it.isAdult) }
-            .map { CmsSource(it.name, it.url, it.id) }
+            .map { it.toCmsSource() }
             .distinctBy { catalogUrl(it, emptyMap()).toString().let(::sourceIdentity) }
         if (targets.isEmpty()) {
             if (managerRows.none { it.enabled }) managing = true
