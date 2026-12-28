@@ -19,7 +19,8 @@ import java.nio.charset.CharacterCodingException
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-data class SourceCandidate(val name: String, val url: String, val detail: String? = null, val isAdult: Boolean = false)
+data class SourceCandidate(val name: String, val url: String, val detail: String? = null, val isAdult: Boolean = false,
+    val enabled: Boolean = !isAdult)
 
 data class ImportPreview(
     val additions: List<SourceCandidate>,
@@ -101,7 +102,12 @@ private fun parseRow(item: JsonObject): SourceCandidate {
     require(adultFlag == null || (adultFlag.isJsonPrimitive && adultFlag.asJsonPrimitive.isBoolean)) {
         "isAdult 应为布尔值 true 或 false"
     }
-    return source.copy(detail = detail, isAdult = adultFlag?.asBoolean ?: false)
+    val adult = adultFlag?.asBoolean ?: false
+    val enabled = item.get("enabled")
+    require(enabled == null || (enabled.isJsonPrimitive && enabled.asJsonPrimitive.isBoolean)) {
+        "enabled 应为布尔值 true 或 false"
+    }
+    return source.copy(detail = detail, isAdult = adult, enabled = !adult && enabled?.asBoolean != false)
 }
 
 internal fun readStrictJson(text: String): JsonElement {

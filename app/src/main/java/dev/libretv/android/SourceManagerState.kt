@@ -34,6 +34,37 @@ internal abstract class SourceManagerState(private val application: Application)
         private set
     var draftName by mutableStateOf("")
     var draftUrl by mutableStateOf("")
+    var draftDetail by mutableStateOf("")
+    private val checks = mutableMapOf<String, Job>()
+    val failed = mutableStateListOf<String>()
+    val delays = mutableStateMapOf<String, Long>()
+    var sortFast by mutableStateOf(false)
+
+    fun exportDocument(uri: Uri) = operation {
+        val data = encodeSources(managerRows)
+        withContext(Dispatchers.IO) {
+            val stream = application.contentResolver.openOutputStream(uri, "wt")
+                ?: throw IllegalArgumentException("无法写入文件")
+            stream.use { it.write(data.toByteArray()) }
+        }
+        managerNotice = "已导出 ${managerRows.size} 个片源"
+    }
+
+    private fun forgetCheck(id: String) {
+        checks.remove(id)?.cancel()
+        testing.remove(id)
+        failed.remove(id)
+        delays.remove(id)
+        checkResults.remove(id)
+    }
+
+    fun disableFailed() = operation {
+        val ids = failed.toList()
+        for (id in ids) if (id in failed) store.setEnabled(id, false)
+        load()
+        managerNotice = "已停用检测失败的片源，可随时重新开启"
+    }
+
     private var reading: Job? = null
 
     protected abstract fun onSourcesChanged()
@@ -72,7 +103,8 @@ internal abstract class SourceManagerState(private val application: Application)
         managerNotice = ""
         editingId = source?.id
         draftName = source?.name.orEmpty()
-        draftUrl = ""
+        draftUrl = source?.url.orEmpty()
+        draftDetail = source?.detail.orEmpty()
         editing = true
     }
 
@@ -81,19 +113,27 @@ internal abstract class SourceManagerState(private val application: Application)
         editingId = null
         draftName = ""
         draftUrl = ""
+        draftDetail = ""
     }
 
     fun saveSource() = operation {
         val id = editingId
+        val item = manualSource(draftName, draftUrl).copy(
+            detail = draftDetail.takeIf { it.isNotBlank() }?.let { manualSource("",it).url })
         if (id == null) {
-            val count = store.add(listOf(manualSource(draftName, draftUrl)))
+            val count = store.add(listOf(item))
             require(count > 0) { "此点播源已存在" }
         } else {
-            store.rename(id, draftName)
+            val old = requireNotNull(managerRows.find { it.id == id }) { "片源已删除" }
+            if (old.url == item.url && old.detail == item.detail) store.rename(id, draftName)
+            else {
+                store.replace(old, item)
+                forgetCheck(id)
+            }
         }
         load()
         closeEditor()
-        managerNotice = if (id == null) "已添加点播源" else "已保存名称"
+        managerNotice = if (id == null) "已添加点播源" else "已更新片源"
     }
 
     fun setEnabled(id: String, enabled: Boolean) = operation {
@@ -103,7 +143,7 @@ internal abstract class SourceManagerState(private val application: Application)
 
     fun deleteSource(id: String) = operation {
         store.delete(id)
-        checkResults.remove(id)
+        forgetCheck(id)
         load()
         managerNotice = "已删除点播源"
     }
@@ -112,14 +152,20 @@ internal abstract class SourceManagerState(private val application: Application)
         val source = managerRows.find { it.id == id } ?: return
         if (id in testing) return
         testing.add(id)
-        viewModelScope.launch {
+        failed.remove(id)
+        delays.remove(id)
+        checks[id] = viewModelScope.launch {
+            val start = android.os.SystemClock.elapsedRealtime()
             try {
                 val result = try {
                     checkCatalog(CmsSource(source.name, source.url))
-                    "目录可访问"
+                    val ms = android.os.SystemClock.elapsedRealtime() - start
+                    delays[id] = ms
+                    "目录可访问 · $ms ms"
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    failed.add(id)
                     catalogErrorText(e)
                 }
                 if (managerRows.any { it.id == id }) {
@@ -127,7 +173,7 @@ internal abstract class SourceManagerState(private val application: Application)
                     checkResults[id] = "$time · $result"
                 }
             } finally {
-                testing.remove(id)
+                if (checks[id] === coroutineContext[Job]) { testing.remove(id); checks.remove(id) }
             }
         }
     }

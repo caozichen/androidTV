@@ -180,6 +180,19 @@ private fun asStored(item: SourceCandidate, enabled: Boolean): StoredSource {
     return StoredSource(id, item.name, item.url, item.detail, item.isAdult, enabled)
 }
 
+private const val BUNDLED_IMPORT = "bundled-sources-v2"
+
+internal data class PresetPlan(val additions: List<StoredSource>, val enableIds: List<String>)
+
+internal fun presetPlan(json: String, existing: Set<String>): PresetPlan {
+    val presets = parseSourceList(json, emptySet()).additions.map { asStored(it, it.enabled && !it.isAdult) }
+    val (known, missing) = presets.partition { it.id in existing }
+    return PresetPlan(
+        missing.take((SOURCE_LIMIT - existing.size).coerceAtLeast(0)),
+        known.filter { it.enabled }.map { it.id },
+    )
+}
+
 class SourceStore(context: Context) {
     private val app = context.applicationContext
     private val database = SourceDatabase.open(app)
@@ -187,7 +200,18 @@ class SourceStore(context: Context) {
     val sources: Flow<List<StoredSource>> = dao.observe().onStart { initialize() }
 
     suspend fun initialize() {
-        database.withTransaction { migrateLegacy() }
+        database.withTransaction {
+            migrateLegacy()
+            // Keep the marker in the same transaction, including for a full library.
+            // Deleting a preset or changing its endpoint must survive future launches.
+            if (!dao.migrated(BUNDLED_IMPORT)) {
+                val json = app.assets.open("bundled-sources.json").use(::readSourceText)
+                val (additions, enableIds) = presetPlan(json, dao.ids().toSet())
+                for (id in enableIds) dao.setEnabled(id, true)
+                if (additions.isNotEmpty()) insertNew(additions)
+                dao.complete(CompletedSourceMigration(BUNDLED_IMPORT))
+            }
+        }
     }
 
     suspend fun legacyWarning(): String = database.withTransaction {
@@ -197,7 +221,15 @@ class SourceStore(context: Context) {
 
     suspend fun add(items: List<SourceCandidate>): Int = database.withTransaction {
         migrateLegacy()
-        insertNew(items.map { asStored(it, enabled = !it.isAdult) })
+        insertNew(items.map { asStored(it, enabled = it.enabled && !it.isAdult) })
+    }
+
+    suspend fun replace(old: StoredSource, item: SourceCandidate) = database.withTransaction {
+        migrateLegacy()
+        val updated = asStored(item.copy(isAdult = old.isAdult), old.enabled)
+        if (updated.id != old.id) require(updated.id !in dao.ids()) { "此点播源已存在" }
+        dao.delete(old.id)
+        insertNew(listOf(updated))
     }
 
     suspend fun rename(id: String, name: String) {

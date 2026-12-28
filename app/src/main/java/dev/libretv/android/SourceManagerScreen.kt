@@ -3,6 +3,7 @@ package dev.libretv.android
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,6 +32,18 @@ import androidx.compose.ui.unit.sp
 internal fun SourceManagerScreen(state: CatalogState, onBack: () -> Unit) {
     val preview = state.preview
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirm by rememberSaveable { mutableStateOf("") }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) {
+        if (it != null) state.exportDocument(it)
+    }
+    if (confirm.isNotBlank()) AlertDialog(onDismissRequest = { confirm = "" },
+        title = { Text(if (confirm == "export") "导出全部片源？" else "停用检测失败的片源？") },
+        text = { Text(if (confirm == "export") "文件包含完整地址和可能的访问参数，请私下保存。不含历史。成人源重新导入时默认停用。"
+            else "共 ${state.failed.size} 个。临时断网也可能导致失败，之后可手动重新启用。") },
+        confirmButton = { TextButton({
+            if (confirm == "export") export.launch("LibreTV-sources.json") else state.disableFailed()
+            confirm = ""
+        }) { Text("确认") } }, dismissButton = { TextButton({ confirm = "" }) { Text("取消") } })
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) state.importDocument(uri)
     }
@@ -111,6 +124,15 @@ internal fun SourceManagerScreen(state: CatalogState, onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    if (rows.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        TextButton({ rows.forEach { state.testSource(it.id) } }, enabled = !state.busy && state.testing.isEmpty()) {
+                            Text(if (state.testing.isEmpty()) "批量测速" else "检测中 · ${state.testing.size}")
+                        }
+                        TextButton({ state.sortFast = !state.sortFast }) { Text(if (state.sortFast) "默认顺序" else "按耗时排序") }
+                        TextButton({ confirm = "export" }, enabled = !state.busy) { Text("导出") }
+                        if (state.failed.isNotEmpty() && state.testing.isEmpty())
+                            TextButton({ confirm = "disable" }) { Text("停用失败源") }
+                    }
                     SourceList(state, onDelete = { deleteId = it }, modifier = Modifier.weight(1f))
                 }
             }
@@ -145,7 +167,7 @@ internal fun SourceManagerScreen(state: CatalogState, onBack: () -> Unit) {
 @Composable
 private fun SourceList(state: CatalogState, onDelete: (String) -> Unit, modifier: Modifier) {
     LazyColumn(modifier, contentPadding = PaddingValues(bottom = 16.dp)) {
-        items(state.managerRows, key = { it.id }) { source ->
+        items(if (state.sortFast) state.managerRows.sortedBy { state.delays[it.id] ?: Long.MAX_VALUE } else state.managerRows, key = { it.id }) { source ->
             HorizontalDivider()
             Row(
                 Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -154,6 +176,7 @@ private fun SourceList(state: CatalogState, onDelete: (String) -> Unit, modifier
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(source.name, style = MaterialTheme.typography.titleMedium)
+                    Text("${secureUrl(source.url)?.host} · ${source.id.take(6)}", style = MaterialTheme.typography.bodySmall)
                     if (source.isAdult) Text(
                         "成人源",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -181,7 +204,7 @@ private fun SourceList(state: CatalogState, onDelete: (String) -> Unit, modifier
                     onClick = { state.editSource(source) },
                     enabled = !state.busy,
                     shape = MaterialTheme.shapes.small,
-                ) { Text("改名") }
+                ) { Text("编辑") }
                 TextButton(
                     onClick = { onDelete(source.id) },
                     enabled = !state.busy,
@@ -246,7 +269,7 @@ private fun SourceImportPreview(
                         Checkbox(checked = checked, onCheckedChange = null, enabled = !busy)
                     }
                     Text(
-                        if (source.isAdult) "可添加 · ${source.name}（成人源，默认停用）" else "可添加 · ${source.name}",
+                        if (source.isAdult) "可添加 · ${source.name}（成人源，默认停用）" else "可添加 · ${source.name}" + if (source.enabled) "" else "（停用）",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -293,7 +316,7 @@ private fun SourceNameDialog(state: CatalogState) {
         shape = MaterialTheme.shapes.medium,
         containerColor = MaterialTheme.colorScheme.surface,
         tonalElevation = 0.dp,
-        title = { SourceDialogTitle(if (adding) "添加点播源" else "修改名称") },
+        title = { SourceDialogTitle(if (adding) "添加点播源" else "编辑点播源") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -301,12 +324,15 @@ private fun SourceNameDialog(state: CatalogState) {
                     modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !state.busy,
                     shape = MaterialTheme.shapes.small,
                 )
-                if (adding) OutlinedTextField(
+                OutlinedTextField(
                     value = state.draftUrl, onValueChange = { state.draftUrl = it }, label = { Text("HTTPS 点播源地址") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !state.busy,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     shape = MaterialTheme.shapes.small,
                 )
+                OutlinedTextField(value = state.draftDetail, onValueChange = { state.draftDetail = it },
+                    label = { Text("独立详情接口（可选）") }, singleLine = true, enabled = !state.busy)
+                if (!adding) Text("更改端点后，旧进度仍属于原端点。", style = MaterialTheme.typography.bodySmall)
                 if (state.managerNotice.isNotBlank()) Text(state.managerNotice, color = MaterialTheme.colorScheme.error)
             }
         },

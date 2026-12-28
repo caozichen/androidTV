@@ -24,7 +24,9 @@ import okhttp3.Response
 import org.json.JSONException
 
 data class CmsSource(val name: String, val url: String, val id: String = url, val detail: String? = null)
-data class Film(val id: String, val title: String, val year: String, val category: String = "")
+data class Film @JvmOverloads constructor(val id: String, val title: String, val year: String,
+    val category: String = "", val poster: String = "", val popularity: Long = 0,
+    val quality: String = "", val webDetail: String = "")
 data class Episode(val name: String, val url: String, val explicitLabel: Boolean = true)
 data class PlayLine @JvmOverloads constructor(val name: String, val episodes: List<Episode>, val explicitName: Boolean = true)
 
@@ -110,11 +112,19 @@ internal data class CatalogDetail(val film: Film?, val lines: List<PlayLine>) {
         sameFilmTitle(film.title, expected.title)
 }
 
-internal suspend fun loadCatalogDetail(source: CmsSource, id: String): CatalogDetail {
+internal suspend fun loadCatalogDetail(source: CmsSource, id: String, page: String = ""): CatalogDetail {
     require(id.isNotBlank()) { "影片标识为空" }
     val url = catalogUrl(source.detail ?: source.url, mapOf("ids" to id))
     val json = fetchCatalog(url)
-    return withContext(Dispatchers.Default) { parseCatalogDetail(json, id) }
+    if (json.trimStart().startsWith("<")) return withContext(Dispatchers.Default) { htmlDetail(json) }
+    val detail = withContext(Dispatchers.Default) { parseCatalogDetail(json, id) }
+    if (detail.lines.isNotEmpty() || detail.film?.id != id) return detail
+    val link = detail.film.webDetail.ifBlank { page }
+    if (link.isBlank()) return detail
+    val target = url.resolve(link) ?: return detail
+    if (secureUrl(target.toString()) == null || target.host != url.host || target.port != url.port) return detail
+    val html = fetchCatalog(target)
+    return withContext(Dispatchers.Default) { detail.copy(lines = htmlDetail(html).lines) }
 }
 
 internal fun catalogUrl(source: CmsSource, parameters: Map<String, String>): HttpUrl =
@@ -205,7 +215,10 @@ internal fun parseCatalogPage(json: String): CatalogPage {
         val id = row.field("vod_id")
         val title = row.field("vod_name")
         if (id.isNotEmpty() && title.isNotEmpty() && id !in films) {
-            films[id] = Film(id, title, row.field("vod_year"), row.field("type_name"))
+            films[id] = Film(id, title, row.field("vod_year"), row.field("type_name"),
+                secureUrl(row.field("vod_pic"))?.toString().orEmpty(),
+                row.field("vod_hits").toLongOrNull()?.coerceAtLeast(0) ?: 0,
+                row.field("vod_remarks").take(32), row.field("vod_url"))
         }
     }
     val reported = root.field("pagecount").toLongOrNull() ?: 1L
@@ -226,10 +239,15 @@ internal fun parseCatalogDetail(json: String, id: String): CatalogDetail {
         val name = names.getOrNull(index)?.trim().orEmpty()
         PlayLine(name.ifEmpty { "线路 ${index + 1}" }, episodes, explicitName = name.isNotEmpty())
     }
-    return CatalogDetail(Film(film.field("vod_id"), film.field("vod_name"), film.field("vod_year"), film.field("type_name")), lines)
+    return CatalogDetail(Film(film.field("vod_id"), film.field("vod_name"), film.field("vod_year"), film.field("type_name"),
+        webDetail = film.field("vod_url").ifBlank {
+            film.field("vod_play_url").substringAfter('$').takeIf {
+                secureUrl(it)?.encodedPath?.endsWith(".html") == true
+            }.orEmpty()
+        }), lines)
 }
 
-private fun parseEpisode(index: Int, raw: String): Episode? {
+internal fun parseEpisode(index: Int, raw: String): Episode? {
     val entry = raw.trim()
     val delimiter = if (entry.startsWith("https://", ignoreCase = true)) -1 else entry.indexOf('$')
     val label = if (delimiter < 0) "" else entry.substring(0, delimiter).trim()

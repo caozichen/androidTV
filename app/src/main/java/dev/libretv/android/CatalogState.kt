@@ -11,6 +11,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import org.json.JSONArray
 
 internal const val SAMPLE = "航拍中国"
 internal data class VideoRef(val sourceId: String, val vodId: String)
@@ -47,6 +50,52 @@ internal class CatalogState(app: Application, private val savedState: SavedState
     private var pendingEpisodeChoice by mutableStateOf(false)
     var managing by mutableStateOf(false)
     var environment by mutableStateOf(false)
+    private val uiPrefs = app.getSharedPreferences("browse", 0)
+    var terms by mutableStateOf(runCatching {
+        val list = JSONArray(uiPrefs.getString("terms", "[]"))
+        List(list.length()) { list.getString(it) }
+    }.getOrDefault(emptyList()))
+        private set
+    fun changeTerms(items: List<String>) {
+        terms = items
+        uiPrefs.edit().putString("terms", JSONArray(items).toString()).apply()
+    }
+    var reverse by mutableStateOf(false)
+    var feed by mutableStateOf(emptyList<FilmHit>())
+    var feedStatus by mutableStateOf("")
+    private var feedJob: Job? = null
+    fun discover() {
+        if (feedJob?.isActive == true) return
+        val sources = managerRows.filter { it.enabled && (!filterAdult || !it.isAdult) }.take(4)
+        if (sources.isEmpty()) { feedStatus = "请先启用可用片源"; return }
+        feedStatus = "正在读取推荐…"
+        feedJob = viewModelScope.launch {
+            feed = sources.map { source -> async {
+                try { feedFor(source.toCmsSource(), filterAdult) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { emptyList() }
+            } }.awaitAll().flatten()
+            feedStatus = if (feed.isEmpty()) "暂无可用推荐，请重试或搜索" else ""
+        }
+    }
+    val latency = mutableStateMapOf<VideoRef, Long>()
+    private var probe: Job? = null
+    fun probeOptions() {
+        if (probe?.isActive == true) return
+        latency.clear()
+        probe = viewModelScope.launch {
+            sourceOptions().distinctBy { it.source.id }.forEach { hit ->
+                launch {
+                    latency[hit.ref] = -2
+                    val result = try { mediaLatency(hit) }
+                    catch (_: kotlinx.coroutines.TimeoutCancellationException) { -1L }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { -1L }
+                    latency[hit.ref] = result
+                }
+            }
+        }
+    }
     var query by mutableStateOf(SAMPLE)
     var filterAdult by mutableStateOf(true)
         private set
@@ -137,11 +186,24 @@ internal class CatalogState(app: Application, private val savedState: SavedState
         open(hit, refresh = true, resume = ref, paused = paused)
     }
     override fun onSourcesChanged() {
+        probe?.cancel()
+        latency.clear()
+        feedJob?.cancel()
+        feed = emptyList()
+        feedStatus = ""
         stopSearch()
         searchedTerm = ""
         updates.clear()
         notice = ""
         detailsCache.clear()
+        lastSearchTime = 0
+    }
+
+    fun showFeed() {
+        stopSearch()
+        searchedTerm = ""
+        updates.clear()
+        notice = ""
         lastSearchTime = 0
     }
 
@@ -180,6 +242,7 @@ internal class CatalogState(app: Application, private val savedState: SavedState
             notice = "搜索词应为 1 至 100 个字符"
             return
         }
+        changeTerms(recentTerms(terms, term))
         query = term
         if (!refresh && term == searchedTerm && lastSearchTime > 0 && SystemClock.elapsedRealtime() - lastSearchTime < ttl) return
         stopSearch()
@@ -202,7 +265,11 @@ internal class CatalogState(app: Application, private val savedState: SavedState
         }
     }
 
-    fun sourceOptions(): List<FilmHit> = detail?.let { switchCandidates(it, hits) }.orEmpty()
+    fun sourceOptions(): List<FilmHit> = detail?.let { current ->
+        switchCandidates(current, (hits + feed).distinctBy { it.ref }).sortedBy { candidate ->
+            latency[candidate.ref]?.takeIf { it >= 0 } ?: Long.MAX_VALUE
+        }
+    }.orEmpty()
 
     fun chooseOtherSource() {
         val hit = detail ?: return
@@ -210,6 +277,7 @@ internal class CatalogState(app: Application, private val savedState: SavedState
         if (updates.isEmpty() || (historyResume != null && !sameFilmTitle(searchedTerm, hit.film.title))) {
             search(hit.film.title, refresh = true)
         }
+        latency.clear()
         choosingSource = true
     }
 
@@ -274,12 +342,13 @@ internal class CatalogState(app: Application, private val savedState: SavedState
         lineIndex = 0
         lastEpisode = null
         selectedEpisode = null
+        probe?.cancel()
         choosingSource = false
         loadingDetail = true
         detailStatus = "正在加载剧集…"
         detailRequest = viewModelScope.launch {
             try {
-                val fresh = detailsCache.load(hit.ref, switch || refresh) { loadCatalogDetail(hit.source, hit.film.id) }
+                val fresh = detailsCache.load(hit.ref, switch || refresh) { loadCatalogDetail(hit.source, hit.film.id, hit.film.webDetail) }
                 if (generation != detailGeneration) return@launch
                 if (filterAdult && isAdultCategory(fresh.film?.category.orEmpty())) {
                     detailStatus = "此影片已被当前分类过滤"
@@ -482,7 +551,7 @@ internal class CatalogState(app: Application, private val savedState: SavedState
         savedState.remove<ArrayList<String>>("playingRef")
         when {
             player != null -> player = null
-            choosingSource -> choosingSource = false
+            choosingSource -> { probe?.cancel(); choosingSource = false }
             managing -> { closeManager(); managing = false }
             environment -> environment = false
             else -> {

@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -61,6 +60,7 @@ private val fullScreenColors = darkColorScheme(
 @Composable
 internal fun PlaybackScreen(
     title: String,
+    series: String?,
     url: String,
     sessionKey: Any,
     episodeNames: List<String>,
@@ -84,6 +84,32 @@ internal fun PlaybackScreen(
         session.flush()
         onEpisode(index)
     }
+    val pip = (activity as? MainActivity)?.inPip == true
+    var tools by remember { mutableStateOf(false) }
+    var locked by rememberSaveable { mutableStateOf(false) }
+    val initialBrightness = remember { activity.window.attributes.screenBrightness }
+    var introHandled by remember(session) { mutableStateOf(initialPositionMs > 0) }
+    var outroHandled by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(session, session.positionMs, session.playing, session.canSeek) {
+        if (series != null && session.playing && session.canSeek && session.durationMs > 0) {
+            val from = session.positionMs
+            val target = skipTarget(from, session.durationMs,
+                session.prefs.getInt("intro" + series,0), session.prefs.getInt("outro" + series,0))
+            if (target != null && target == session.durationMs && !outroHandled) {
+                outroHandled = true
+                session.seekTo(target)
+            } else if (target != null && !introHandled && target < session.durationMs) session.seekTo(target)
+            introHandled = true
+        }
+    }
+    LaunchedEffect(session, session.phase) {
+        if (session.phase == PlaybackPhase.ENDED) {
+            introHandled = false
+            outroHandled = false
+            nextIndex(episodeIndex, episodeNames.size, session.autoNext)?.let(switchEpisode)
+        }
+        if (session.phase == PlaybackPhase.FAILED || session.phase == PlaybackPhase.ENDED) locked = false
+    }
     var controlsVisible by remember(session) { mutableStateOf(true) }
     var scrubbing by remember(session) { mutableStateOf(false) }
     val accessibility = LocalAccessibilityManager.current
@@ -91,9 +117,10 @@ internal fun PlaybackScreen(
         originalTimeoutMillis = 5_000L, containsIcons = true, containsText = true, containsControls = true,
     ) ?: 5_000L
 
-    LaunchedEffect(landscape) {
-        if (landscape != lastLandscape) {
+    LaunchedEffect(landscape, pip) {
+        if (!pip && landscape != lastLandscape) {
             lastLandscape = landscape
+            if (!landscape) locked = false
             fullScreen = landscape
             controlsVisible = true
         }
@@ -106,6 +133,7 @@ internal fun PlaybackScreen(
     val originalBarsBehavior = remember(controller) { controller.systemBarsBehavior }
     DisposableEffect(activity) {
         onDispose {
+            activity.window.attributes = activity.window.attributes.apply { screenBrightness = initialBrightness }
             controller.systemBarsBehavior = originalBarsBehavior
             controller.show(bars)
             activity.requestedOrientation = originalOrientation
@@ -138,31 +166,43 @@ internal fun PlaybackScreen(
         if (session.phase != PlaybackPhase.PLAYING) controlsVisible = true
     }
     val setFullScreen: (Boolean) -> Unit = { enter ->
+        if (!enter) locked = false
         fullScreen = enter
         controlsVisible = true
         activity.requestedOrientation = if (enter) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else originalOrientation
     }
-    val back = { if (fullScreen) setFullScreen(false) else { session.flush(); onBack() } }
+    val back = { if (locked) locked = false else if (fullScreen) setFullScreen(false) else { session.flush(); onBack() } }
     BackHandler(onBack = back)
 
     val controls: @Composable () -> Unit = {
         PlaybackControls(session, episodeNames.size, episodeIndex, switchEpisode,
             onChoose = { choosingEpisode = true }, onScrub = { scrubbing = it })
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            TextButton({ tools = true }) { Text("${session.speed}× · 播放设置") }
+            if (fullScreen) TextButton({ locked = true }) { Text("锁屏") }
+        }
         if (session.failure != null && onSwitchSource != null) {
             TextButton(onClick = { session.flush(); onSwitchSource() }, shape = HallmarkControlShape) { Text("换源") }
         }
     }
+    if (tools && !pip) PlayerTools(session, series) { tools = false }
+    if (pip) {
+        PlaybackVideo(session, Modifier.fillMaxSize(), Color.Black, gestures = false)
+        return
+    }
     if (fullScreen) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            PlaybackVideo(session, Modifier.fillMaxSize(), Color.Black)
+            PlaybackVideo(session, Modifier.fillMaxSize(), Color.Black, gestures = false)
             val failed = session.failure != null
-            if (!failed) {
-                Box(Modifier.matchParentSize().clickable(
-                    onClickLabel = if (controlsVisible) "隐藏播放控件" else "显示播放控件",
-                    onClick = { controlsVisible = !controlsVisible },
-                ).semantics { contentDescription = "播放画面" })
+            if (locked) {
+                FilledTonalButton(onClick = { locked = false },
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(24.dp)) { Text("解锁") }
+            } else if (!failed) {
+                VideoGestures(session, Modifier.matchParentSize().semantics { contentDescription = "播放画面" }) {
+                    controlsVisible = !controlsVisible
+                }
             }
-            if (controlsVisible || failed) {
+            if (!locked && (controlsVisible || failed)) {
                 Column(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .background(HallmarkTheatreScrim)
@@ -308,23 +348,27 @@ private fun InsetPlaybackVideo(session: PlaybackSession) {
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-private fun PlaybackVideo(session: PlaybackSession, modifier: Modifier, background: Color = HallmarkTheatre) {
-    AndroidView(
-        factory = { context ->
-            PlayerView(context).apply {
-                useController = false
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                setBackgroundColor(background.toArgb())
-                setShutterBackgroundColor(background.toArgb())
-            }
-        },
-        update = { view ->
-            if (view.player !== session.player) view.player = session.player
-            view.keepScreenOn = session.wantsPlay && session.phase != PlaybackPhase.ENDED && session.failure == null
-        },
-        onRelease = { it.keepScreenOn = false; it.player = null },
-        modifier = modifier,
-    )
+private fun PlaybackVideo(session: PlaybackSession, modifier: Modifier, background: Color = HallmarkTheatre, gestures: Boolean = true) {
+    Box(modifier) {
+        AndroidView(
+            factory = { context ->
+                PlayerView(context).apply {
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    setBackgroundColor(background.toArgb())
+                    setShutterBackgroundColor(background.toArgb())
+                }
+            },
+            update = { view ->
+                view.resizeMode = session.resize
+                if (view.player !== session.player) view.player = session.player
+                view.keepScreenOn = session.wantsPlay && session.phase != PlaybackPhase.ENDED && session.failure == null
+            },
+            onRelease = { it.keepScreenOn = false; it.player = null },
+            modifier = Modifier.matchParentSize(),
+        )
+        if (gestures) VideoGestures(session, Modifier.matchParentSize()) {}
+    }
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -337,6 +381,10 @@ private fun PlaybackControls(
     val duration = session.durationMs
     val fraction = drag ?: if (duration > 0) (session.positionMs.toDouble() / duration).toFloat().coerceIn(0f, 1f) else 0f
     DisposableEffect(session) { onDispose { onScrub(false) } }
+    if (duration > 0) LinearProgressIndicator(
+        progress = { (session.buffered.toFloat() / duration).coerceIn(0f,1f) },
+        modifier = Modifier.fillMaxWidth().height(3.dp).semantics { contentDescription = "已缓冲" },
+        color = MaterialTheme.colorScheme.primary.copy(alpha = .55f))
     Slider(
         value = fraction,
         enabled = session.canSeek && duration > 0 && session.failure == null,
@@ -378,7 +426,7 @@ private fun PlayerIcon(label: String, drawable: Int, enabled: Boolean = true, la
     }
 }
 
-private fun clockText(milliseconds: Long): String {
+internal fun clockText(milliseconds: Long): String {
     val seconds = milliseconds.coerceAtLeast(0) / 1000
     return if (seconds < 3600) String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
     else String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)

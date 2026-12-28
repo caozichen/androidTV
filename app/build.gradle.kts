@@ -39,8 +39,8 @@ android {
         applicationId = "dev.libretv.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.6.2"
+        versionCode = 19
+        versionName = "0.9.2"
     }
 
     signingConfigs {
@@ -62,6 +62,10 @@ android {
             manifestPlaceholders["launcherLabel"] = "@string/debug_launcher_name"
         }
         release {
+            val optimize = !rehearsal || !providers.gradleProperty("libretvBaseline").isPresent
+            isMinifyEnabled = optimize
+            isShrinkResources = optimize
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             if (rehearsal) applicationIdSuffix = ".rehearsal"
             manifestPlaceholders["launcherLabel"] = if (rehearsal) "@string/rehearsal_launcher_name" else "@string/app_name"
             signingConfig = signingConfigs.findByName("externalRelease")

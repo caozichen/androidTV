@@ -79,6 +79,18 @@ internal class PlaybackSession(
     private val onCheckpoint: (Long, Long, Boolean) -> Unit,
     private val refreshUrl: (suspend () -> String?)?,
 ) {
+    val prefs = context.getSharedPreferences("play", 0)
+    var speed by mutableStateOf(prefs.getFloat("speed", 1f))
+    var autoNext by mutableStateOf(prefs.getBoolean("next", false))
+    var resize by mutableIntStateOf(prefs.getInt("resize", 0))
+    var availableTracks by mutableStateOf(Tracks.EMPTY)
+    var buffered by mutableLongStateOf(0L)
+    @Volatile private var wifi = context.wifiActive()
+    @Volatile private var target = 15
+    fun refreshPolicy() {
+        target = bufferSeconds(prefs.getBoolean("ahead", true), wifi, prefs.getBoolean("mobile", false))
+    }
+    init { refreshPolicy() }
     var player by mutableStateOf<ExoPlayer?>(null)
         private set
     var phase by mutableStateOf(PlaybackPhase.WAITING)
@@ -134,7 +146,15 @@ internal class PlaybackSession(
                 if (networkCallback !== this) return
                 if (network != connection) networkChanged = true
                 connection = network
+                wifi = context.wifiActive()
+                refreshPolicy()
                 recoverNetworkIfNeeded()
+            }
+            override fun onCapabilitiesChanged(network: Network, caps: android.net.NetworkCapabilities) {
+                if (networkCallback === this && network == connection) {
+                    wifi = caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                    refreshPolicy()
+                }
             }
             override fun onLost(network: Network) {
                 if (networkCallback === this && connection == network) {
@@ -174,10 +194,14 @@ internal class PlaybackSession(
         }
         val current = ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(source))
+            .setLoadControl(ReadAhead { target })
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
         player = current
+        current.setPlaybackSpeed(speed)
+        buffered = 0
+        availableTracks = Tracks.EMPTY
         generation = sessionIds.incrementAndGet()
         lastProgressBucket = -1L
         positionAvailable = false
@@ -207,6 +231,7 @@ internal class PlaybackSession(
             }
             override fun onTracksChanged(tracks: Tracks) {
                 if (!active()) return
+                availableTracks = tracks
                 audioTrack = tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)
                 this@PlaybackSession.tracks = classifyPlaybackTracks(
                     tracks.containsType(C.TRACK_TYPE_VIDEO),
@@ -277,7 +302,12 @@ internal class PlaybackSession(
         prepareJob = scope.launch {
             val mime = resolvePlaybackMimeType(url)
             if (!active()) return@launch
-            current.setMediaItem(MediaItem.Builder().setUri(Uri.parse(url)).setMimeType(mime).build(), positionMs)
+            val item = MediaItem.Builder().setUri(Uri.parse(url)).setMimeType(mime).build()
+            if (control) current.setMediaItem(item, positionMs) else {
+                val media = VideoCache.media(context, source, item, mime, prefs.getInt("limit", 512) > 0)
+                if (!active()) return@launch
+                current.setMediaSource(media, positionMs)
+            }
             current.prepare()
         }
     }
@@ -303,6 +333,7 @@ internal class PlaybackSession(
     fun poll() {
         val current = player ?: return
         if (!positionAvailable || current.currentMediaItem == null || current.playbackState == Player.STATE_IDLE) return
+        buffered = current.bufferedPosition.coerceAtLeast(0L)
         savedPosition.longValue = if (current.playbackState == Player.STATE_ENDED && current.duration > 0L) {
             current.duration
         } else current.currentPosition.coerceAtLeast(0L)
@@ -444,8 +475,8 @@ internal fun rememberPlaybackSession(sessionKey: Any, url: String, initialPositi
             session.close()
         }
     }
-    LaunchedEffect(session, session.playing) {
-        while (session.playing) {
+    LaunchedEffect(session) {
+        while (true) {
             session.poll()
             delay(400)
         }

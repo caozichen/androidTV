@@ -52,6 +52,7 @@ internal fun CatalogScreen(state: CatalogState) {
             val labels = remember(line) { line?.episodeLabels().orEmpty() }
             PlaybackScreen(
                 title = player.title,
+                series = player.ref?.video?.let { "${it.sourceId}:${it.vodId}" },
                 url = player.url,
                 sessionKey = player.watch ?: CONTROL_HLS_URL,
                 initialPositionMs = player.startMs,
@@ -91,7 +92,7 @@ internal fun CatalogScreen(state: CatalogState) {
 
             CatalogLayout(
                 hasContent = if (hit == null) {
-                    records.isNotEmpty() || state.updates.isNotEmpty() || state.notice.isNotBlank()
+                    state.managerRows.any { it.enabled } || records.isNotEmpty() || state.updates.isNotEmpty() || state.notice.isNotBlank()
                 } else state.choosingSource || state.lines.isNotEmpty(),
                 mainScroll = if (hit == null) homeScroll else if (state.choosingSource) switchScroll else detailScroll,
                 controlsScroll = if (hit == null) controlsScroll else introScroll,
@@ -222,9 +223,20 @@ private fun LazyListScope.homeControls(state: CatalogState, showSources: Boolean
             TextButton(onClick = { state.search(SAMPLE) }, enabled = !state.busy, shape = MaterialTheme.shapes.small) {
                 Text(SAMPLE)
             }
+            if (!state.searching && (state.updates.isNotEmpty() || state.notice.isNotBlank())) {
+                TextButton(onClick = state::showFeed) { Text("返回推荐") }
+            }
             if (state.searching) TextButton(onClick = state::stopSearch, shape = MaterialTheme.shapes.small) {
                 Text("取消搜索")
             }
+        }
+    }
+    if (state.terms.isNotEmpty()) item(key = "recent-terms") {
+        var expanded by rememberSaveable { mutableStateOf(false) }
+        TextButton({ expanded = !expanded }) { Text(if (expanded) "收起搜索历史" else "搜索历史") }
+        if (expanded) FlowRow {
+            state.terms.forEach { term -> TextButton({ state.search(term) }) { Text(term, maxLines = 1) } }
+            TextButton({ state.changeTerms(emptyList()) }) { Text("清空搜索历史") }
         }
     }
     if (state.managerRows.isNotEmpty()) {
@@ -356,6 +368,8 @@ private fun LazyListScope.homeContent(
     onDelete: (WatchRecord) -> Unit,
     onLimit: (Int) -> Unit,
 ) {
+    if (state.managerRows.any { it.enabled } && state.updates.isEmpty() && state.notice.isBlank())
+        item(key = "discover") { DiscoverScreen(state) }
     if (records.isNotEmpty()) {
         item(key = "history-heading") {
             Column {
@@ -430,8 +444,17 @@ private fun LazyListScope.homeContent(
             ) { Text("重试此源") }
         }
     }
-    items(state.hits, key = { "film:${it.source.id}:${it.film.id}" }) { entry ->
-        FilmButton(entry, state.sourceLabel(entry)) { state.open(entry) }
+    items(groupedFilms(state.hits), key = { "film:${it.first().source.id}:${it.first().film.id}" }) { group ->
+        val entry = group.first()
+        var expanded by rememberSaveable { mutableStateOf(false) }
+        val label = if (group.size == 1) state.sourceLabel(entry)
+            else if (expanded) "收起来源" else "${group.size} 条匹配 · 选择来源"
+        FilmButton(entry, label) {
+            if (group.size == 1) state.open(entry) else expanded = !expanded
+        }
+        if (expanded && group.size > 1) group.forEach { match ->
+            TextButton({ state.open(match) }) { Text(state.sourceLabel(match) + " · " + match.film.id) }
+        }
     }
     if (state.hits.isNotEmpty()) item(key = "results-rule") { HorizontalDivider() }
 }
@@ -487,11 +510,21 @@ private fun LazyListScope.filmContent(state: CatalogState, wide: Boolean, column
             CatalogSectionHeading("选择其他来源", Modifier.padding(bottom = 12.dp))
         }
         val options = state.sourceOptions()
+        if (options.isNotEmpty()) item(key = "test-options") {
+            TextButton(state::probeOptions) { Text("测首集首包并排序") }
+            Text("每源首条候选 · HLS 测清单，非视频带宽", style = MaterialTheme.typography.bodySmall)
+        }
         if (options.isEmpty()) item(key = "switch-empty") {
             Text(if (state.searching) "正在等待其他片源" else "当前搜索没有其他来源，请返回搜索调整关键词或片源")
         }
         items(options, key = { "switch:${it.source.id}:${it.film.id}" }) { option ->
-            FilmButton(option, state.sourceLabel(option) + " · 条目 " + option.film.id) { state.open(option, switch = true) }
+            val result = when (val ms = state.latency[option.ref]) {
+                null -> ""
+                -2L -> "测速中 · "
+                -1L -> "不可用 · "
+                else -> "$ms ms · "
+            }
+            FilmButton(option, result + state.sourceLabel(option) + " · 条目 " + option.film.id) { state.open(option, switch = true) }
         }
         return
     }
@@ -507,7 +540,10 @@ private fun LazyListScope.filmContent(state: CatalogState, wide: Boolean, column
         }
     }
     item(key = "episodes-heading") {
-        CatalogSectionHeading("选择剧集", Modifier.padding(top = 20.dp, bottom = 12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CatalogSectionHeading("选择剧集", Modifier.weight(1f).padding(top = 20.dp, bottom = 12.dp))
+            TextButton({ state.reverse = !state.reverse }) { Text(if (state.reverse) "恢复正序" else "倒序排列") }
+        }
     }
     val labels = state.lines[state.lineIndex].episodeLabels()
     items((labels.size + columns - 1) / columns, key = { row -> "episodes:${row * columns}" }) { rowIndex ->
@@ -516,7 +552,8 @@ private fun LazyListScope.filmContent(state: CatalogState, wide: Boolean, column
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             repeat(columns) { column ->
-                val index = rowIndex * columns + column
+                val cell = rowIndex * columns + column
+                val index = if (state.reverse) labels.lastIndex - cell else cell
                 val label = labels.getOrNull(index)
                 if (label == null) {
                     Spacer(Modifier.weight(1f))
@@ -555,10 +592,12 @@ private fun FilmButton(hit: FilmHit, sourceLabel: String, onClick: () -> Unit) {
             shape = MaterialTheme.shapes.small,
             contentPadding = PaddingValues(12.dp),
         ) {
-            Column(Modifier.fillMaxWidth()) {
+            Poster(hit.film, Modifier.size(44.dp,62.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
                 Text(hit.film.title, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    listOf(sourceLabel, hit.film.year, hit.film.category).filter { it.isNotBlank() }.joinToString(" · "),
+                    listOf(sourceLabel, hit.film.year, hit.film.category, hit.film.quality).filter { it.isNotBlank() }.joinToString(" · "),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )

@@ -1,0 +1,25 @@
+{
+  "name": "LibreTV 安全测试源模板",
+  "sources": [
+    {
+      "name": "测试源 A（请替换为已授权 HTTPS CMS）",
+      "url": "https://catalog.example.org/api.php/provide/vod/",
+      "detail": "https://detail.example.org",
+      "isAdult": false,
+      "enabled": false
+    },
+    {
+      "name": "测试源 B（请替换为已授权 HTTPS CMS）",
+      "url": "https://catalog.example.net/api.php/provide/vod/",
+      "isAdult": false,
+      "enabled": false
+    },
+    {
+      "name": "央视网示例页面（非 CMS，仅用于地址校验）",
+      "url": "https://tv.cctv.com/2016/05/16/VIDALBGfYRwbyM6Sm2LohA7C160516.shtml",
+      "isAdult": false,
+      "enabled": false
+    }
+  ],
+  "liveSources": []
+}

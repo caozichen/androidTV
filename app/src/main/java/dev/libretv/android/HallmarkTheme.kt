@@ -83,6 +83,7 @@ private val hallmarkBody = FontFamily(
     Font(R.font.source_sans_3, FontWeight.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
     Font(R.font.source_sans_3, FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
     Font(R.font.source_sans_3, FontWeight.SemiBold, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
+    Font(R.font.source_sans_3, FontWeight.Bold, variationSettings = FontVariation.Settings(FontVariation.weight(700))),
 )
 
 @RequiresApi(Build.VERSION_CODES.Q)
@@ -90,7 +91,9 @@ private fun androidReadingFont(context: Context): FontFamily {
     val font = android.graphics.fonts.Font.Builder(context.resources, R.font.instrument_serif).build()
     val family = android.graphics.fonts.FontFamily.Builder(font).build()
     // Android supplies locale-appropriate CJK glyphs for titles outside Instrument Serif's repertoire.
-    return FontFamily(Typeface.CustomFallbackBuilder(family).setSystemFallback("serif").build())
+    // Use a sans-serif CJK fallback so Chinese glyphs do not suddenly become
+    // visibly heavier than the Latin Instrument Serif title on phones.
+    return FontFamily(Typeface.CustomFallbackBuilder(family).setSystemFallback("sans-serif").build())
 }
 
 private fun readingStyle(family: FontFamily, size: Int, lineHeight: Int, tracking: Float = 0f) =
@@ -106,6 +109,9 @@ private fun hallmarkTypography(reading: FontFamily): Typography {
         headlineMedium = readingStyle(reading, 29, 36),
         headlineSmall = readingStyle(reading, 28, 35),
         titleLarge = readingStyle(reading, 22, 29),
+        // Keep every non-display style on the same bundled family. Material 3
+        // otherwise mixes platform fallback glyphs and synthetic bold on small
+        // screens, which makes adjacent Chinese labels look inconsistent.
         titleMedium = defaults.titleMedium.copy(fontFamily = hallmarkBody, letterSpacing = 0.sp),
         titleSmall = defaults.titleSmall.copy(fontFamily = hallmarkBody, letterSpacing = 0.sp),
         bodyLarge = defaults.bodyLarge.copy(fontFamily = hallmarkBody, letterSpacing = 0.sp),
