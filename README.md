@@ -115,7 +115,7 @@ adb -s emulator-5554 shell am start -W -n dev.libretv.android.debug/dev.libretv.
 3. 返回首页搜索片名，例如「航拍中国」。点击影片详情再选集，核对来源、集名、首帧和时间轴。暂停后记下位置，退出播放器并从「最近观看」重新打开，验证续播。
 4. 首页的「播放对照样片」使用 24 秒包内素材。素材含自生成动态图、440 Hz 测试音与 6 个 HLS 分片，适合排查设备解码和音频输出。[样片目录](app/src/main/assets/control/)
 
-## 0.9.0 试用指南
+## 0.9.2 试用指南
 
 - 打开首页后，应用读取前四个符合过滤条件的启用源的第一页，每源最多取 40 条。近期推荐按年份排列，热度榜使用各源 `vod_hits`，无点击量时按目录顺序展示。不同片源统计口径可能不同。封面仅加载 HTTPS 图片，失败时显示片名缩写。
 - 搜索历史保留最近 12 个去重词，可在首页清空。按规范化标题与年份聚合，年份缺失时分别展示。详情页倒序只改变显示顺序。换源页可测试各源首条候选的首集首包，HLS 测清单，结果不代表视频带宽。
@@ -278,8 +278,8 @@ keyPassword=密钥密码
 export LIBRETV_SIGNING_FILE="$HOME/.config/libretv-android/release/signing.properties"
 export LIBRETV_EXPECTED_CERT_SHA256='填入独立登记的正式证书 SHA-256'
 python3 tools/release.py build release \
-  --cert-sha256 "$LIBRETV_EXPECTED_CERT_SHA256" --version-name 0.9.1 --version-code 18 \
-  --output "$HOME/Downloads/LibreTV-0.9.1-release.apk"
+  --cert-sha256 "$LIBRETV_EXPECTED_CERT_SHA256" --version-name 0.9.2 --version-code 19 \
+  --output "$HOME/Downloads/LibreTV-0.9.2-release.apk"
 ```
 
 演练使用 `purpose=rehearsal`、`build rehearsal`、独立演练证书与新的 APK 文件名。交付工具离线执行 clean、单测、release Lint 和 APK 打包，验证候选包的证书、包名、版本后输出 APK 和 SHA-256。交付路径应位于 Gradle 构建输出目录之外。[发布工具](tools/release.py)
