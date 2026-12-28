@@ -2,7 +2,13 @@
 
 LibreTV Android 是面向 Android 手机和平板的原生点播客户端。应用直接访问用户配置的 HTTPS CMS 点播目录与媒体地址，支持多源搜索、选集、播放及本机续播。构建和调试可以在另一台电脑上独立完成。安装后，播放所需网络由 Android 设备提供。
 
-当前构建配置为 **0.6.2（versionCode 14）**。当前源码包含原生界面样式重构和独立详情地址修复，相关变更记录在「未发布」。[更新日志](updatelog.md)
+**[下载 Android 0.9.2 演练版 APK](https://github.com/caozichen/androidTV/raw/refs/heads/main/file/LibreTV-0.9.2-39-rehearsal.apk)** · [历史安装包](file/) · [更新日志](updatelog.md)
+
+适用于 Android 8.0 及以上手机和平板。此包为 R8 优化演练版（versionCode 19，3.33 MiB），预置并默认启用 39 个 HTTPS 点播源。搜索词会发送给启用的第三方来源，可在「点播源管理」中关闭。尚未完成真机验收和逐源播放验证。
+
+**升级提示：** 本包与此前本地 0.9.1 演练包的签名不同，无法直接覆盖。卸载会清除本地数据，请勿为了升级直接卸载。校验值见[更新日志](updatelog.md)。
+
+本仓库约定：每次推送同步更新源码、本页下载入口和更新日志，并在根目录 `file/` 归档对应版本的签名 APK。具体检查步骤见 [AGENTS.md](AGENTS.md)。
 
 原生客户端以 LibreTV 网页版 v2.21.2 的点播和片源行为为参考。[上游项目](https://github.com/LibreSpark/LibreTV/tree/v2.21.2) · [上游许可证](https://github.com/LibreSpark/LibreTV/blob/v2.21.2/LICENSE)
 
@@ -84,9 +90,13 @@ adb -s emulator-5554 shell am start -W -n dev.libretv.android.debug/dev.libretv.
 
 ## 点播源与首次试用
 
-新装后从空片源列表开始。首页点「添加点播源」或「点播源管理」，可手动输入名称和 HTTPS CMS 接口，或选「从文件导入」。导入支持 UTF-8 JSON 对象与裸数组，文件上限 1 MiB，来源总数上限 100。`isAdult` 接受布尔值，标记为成人的来源默认停用。普通来源默认启用，重导同一端点保留已有名称和启用状态。
+新装或首次升级至 0.9.2 时，自动补齐并启用 [39 个 HTTPS 社区点播源](app/src/main/assets/bundled-sources.json)，保留已有名称、排序及其他自定义源的开关。总数不超过 100，满库不添加。此操作只发生一次，之后手动停用或删除的预置源不会在下次启动时自动恢复。如需恢复已删除的源，可在管理页手动导入上述 JSON。
 
-搜索和片源连通性测试使用 `url`。如果 CMS 将搜索和影片详情分在两个 HTTPS 接口，可在导入文件中用 `detail` 配置详情接口。打开详情、重试、续播和播放地址刷新均通过该接口获取分集。省略 `detail` 时也使用 `url`。
+来源为[社区公开配置](https://gist.github.com/xuyishan8058/fcd88d1a9e84c024cd5bc91531803ed3)。第三方服务的可用性、内容及授权可能变化。启用后首页将直接请求对应目录及封面，搜索会向启用的来源发送关键词。请仅使用有权访问的内容。目录测试不等于实际起播。
+
+首页点「添加点播源」或「点播源管理」，可手动输入名称和 HTTPS CMS 接口，或选「从文件导入」。导入支持 UTF-8 JSON 对象与裸数组，文件上限 1 MiB，来源总数上限 100。`isAdult` 接受布尔值，标记为成人的来源默认停用。普通来源默认启用，文件可用布尔值 `enabled` 指定停用。重导同一端点保留已有名称和启用状态。
+
+搜索和片源连通性测试使用 `url`。如果 CMS 将搜索和影片详情分在两个 HTTPS 接口，可在编辑页或导入文件中用 `detail` 配置详情接口。打开详情、重试、续播和播放地址刷新均通过该接口获取分集。省略 `detail` 时也使用 `url`。
 
 ```json
 {
@@ -104,6 +114,17 @@ adb -s emulator-5554 shell am start -W -n dev.libretv.android.debug/dev.libretv.
 2. 样例域名仅用于验证导入。实际播放时添加自己有权使用、设备可以访问的来源。在来源行点「测试」，核对 CMS 可访问性和最近检查结果。
 3. 返回首页搜索片名，例如「航拍中国」。点击影片详情再选集，核对来源、集名、首帧和时间轴。暂停后记下位置，退出播放器并从「最近观看」重新打开，验证续播。
 4. 首页的「播放对照样片」使用 24 秒包内素材。素材含自生成动态图、440 Hz 测试音与 6 个 HLS 分片，适合排查设备解码和音频输出。[样片目录](app/src/main/assets/control/)
+
+## 0.9.0 试用指南
+
+- 打开首页后，应用读取前四个符合过滤条件的启用源的第一页，每源最多取 40 条。近期推荐按年份排列，热度榜使用各源 `vod_hits`，无点击量时按目录顺序展示。不同片源统计口径可能不同。封面仅加载 HTTPS 图片，失败时显示片名缩写。
+- 搜索历史保留最近 12 个去重词，可在首页清空。按规范化标题与年份聚合，年份缺失时分别展示。详情页倒序只改变显示顺序。换源页可测试各源首条候选的首集首包，HLS 测清单，结果不代表视频带宽。
+- 管理页可批量检测目录、排序并确认停用失败源。导出 JSON 包含完整地址与参数，请妥善保管。编辑端点会改变来源身份，旧进度仍属于原端点。优先使用 CMS JSON。详情接口直接返回 HTML，或已匹配条目给出同域网页链接时，尝试提取静态 HTTPS MP4 和 M3U8 直链。不会执行网页脚本。
+- 在「播放设置」切换 0.5–3 倍速、连播、画面比例和缓存策略。这些偏好在本机保存。可按来源与影片设置片头、片尾各 0–180 秒，合计不小于片长时不跳。音轨、字幕和清晰度取决于播放流，手动选轨只作用于当前播放会话。支持画中画的系统提供手动入口。
+- 双击播放或暂停，长按临时 3 倍速。左右滑动定位，左侧上下滑改变窗口亮度，右侧调节设备媒体音量。全屏可锁定触控，点解锁或按返回键解除。
+- 默认视频磁盘上限 512 MiB，可关或选 256、512、1024、2048 MiB，最近最少使用的片段先淘汰。磁盘开关从下一次起播生效。普通播放以 15 秒为缓冲目标，默认仅 Wi-Fi 增加到 120 秒，受码率、内存和分片长度影响。时间轴细线指示连续缓冲位置。开启所有网络预加载会增加移动数据用量。
+- 视频缓存位于应用私有缓存目录，含媒体数据和索引，系统可回收。HLS 清单和密钥不写入视频缓存。清理时正在播放的下载可能继续写入。能否重复利用片段取决于相同 URL 和字节范围，无法保证任意位置秒播。
+- Release 默认开启 R8 和资源裁剪。仅演练包可附加 `-PlibretvBaseline=true` 做体积对照，保留外部签名校验。归档 APK 时同时保留对应的 `app/build/outputs/mapping/release/mapping.txt`。
 
 ## 功能与边界
 
@@ -141,7 +162,9 @@ flowchart LR
     Source --> Room
     Catalog <-->|读取历史| Room
     Catalog -->|确认来源和剧集| Player
-    Player -->|加载媒体| Media
+    Player -->|分片与字节范围| Cache["私有视频缓存"]
+    Cache -->|未命中| Media
+    Player -->|读取清单| Media
     Player -->|保存进度| Room
 ```
 
@@ -255,8 +278,8 @@ keyPassword=密钥密码
 export LIBRETV_SIGNING_FILE="$HOME/.config/libretv-android/release/signing.properties"
 export LIBRETV_EXPECTED_CERT_SHA256='填入独立登记的正式证书 SHA-256'
 python3 tools/release.py build release \
-  --cert-sha256 "$LIBRETV_EXPECTED_CERT_SHA256" --version-name 0.6.2 --version-code 14 \
-  --output "$HOME/Downloads/LibreTV-0.6.2-release.apk"
+  --cert-sha256 "$LIBRETV_EXPECTED_CERT_SHA256" --version-name 0.9.1 --version-code 18 \
+  --output "$HOME/Downloads/LibreTV-0.9.1-release.apk"
 ```
 
 演练使用 `purpose=rehearsal`、`build rehearsal`、独立演练证书与新的 APK 文件名。交付工具离线执行 clean、单测、release Lint 和 APK 打包，验证候选包的证书、包名、版本后输出 APK 和 SHA-256。交付路径应位于 Gradle 构建输出目录之外。[发布工具](tools/release.py)
@@ -280,6 +303,6 @@ python3 tools/release.py verify-backup \
 ## 换机交接与当前验收
 
 - **继续开发**。克隆仓库，按上文配置 SDK 与 JBR，运行 `debug`。Gradle 缓存、Android Studio 设置和设备列表由新机器重新建立。
-- **迁移自用配置**。将自己的点播源 JSON 通过私人渠道传到新设备，再从「点播源管理」导入。仅克隆源码时，新安装仍使用空库。
+- **迁移自用配置**。将自己的点播源 JSON 通过私人渠道传到新设备，再从「点播源管理」导入。新装会加载项目内的预置源，个人配置仍需单独导入。
 - **保留手机数据**。历史与进度保存在手机的 Room 数据库中，数据库只保存恢复所需的身份和位置，不保存分集媒体地址。Android 备份已关闭。卸载或清除应用数据会移除本机记录。更换开发电脑时，如需在原手机继续覆盖安装，保管并复用原包的签名。正式证书、私钥、密码和私有片源文件需在仓库外单独交接。
-- **当前验证状态**。2026-11-30，macOS Apple Silicon 上调试 APK 构建成功，78 项 JVM 测试通过，Lint 为 0 错误、20 条警告。新版界面在 API 26、35、36 模拟器实测，独立详情地址修复在 API 35 对照验证了选集、重试、换源、续播和原位覆盖。实体设备的音画输出、真实 Wi‑Fi 与蜂窝和正式签名链仍待验收。[更新日志](updatelog.md)
+- **上一版验证记录**。2026-11-30，macOS Apple Silicon 上调试 APK 构建成功，78 项 JVM 测试通过，Lint 为 0 错误、20 条警告。新版界面在 API 26、35、36 模拟器实测，独立详情地址修复在 API 35 对照验证了选集、重试、换源、续播和原位覆盖。实体设备的音画输出、真实 Wi‑Fi 与蜂窝和正式签名链仍待验收。[更新日志](updatelog.md)
