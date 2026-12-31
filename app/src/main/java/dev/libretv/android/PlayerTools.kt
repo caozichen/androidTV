@@ -10,13 +10,19 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
 import androidx.media3.common.TrackSelectionOverride
@@ -26,6 +32,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private const val LONG_PRESS_SPEED = 2
+private val cacheLimitPresets = listOf(0, 256, 512, 1024, 2048)
 
 internal fun nextIndex(current: Int, count: Int, auto: Boolean): Int? =
     (current + 1).takeIf { auto && current >= 0 && it < count }
@@ -61,7 +70,6 @@ internal fun Choices(labels: List<String>, active: Int, select: (Int) -> Unit) {
 internal fun PlayerTools(s: PlaybackSession, series: String?, close: () -> Unit) {
     val activity = checkNotNull(LocalActivity.current)
     val prefs = s.prefs
-    val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf("") }
     fun save(key: String, value: Int) = prefs.edit().putInt(key, value).apply()
@@ -72,7 +80,7 @@ internal fun PlayerTools(s: PlaybackSession, series: String?, close: () -> Unit)
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 when (tab) {
                     0 -> {
-                        Text("播放速度 · 长按画面临时 3×")
+                        Text("播放速度 · 长按画面临时 ${LONG_PRESS_SPEED}×")
                         val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f,2.5f,3f)
                         Choices(speeds.map { "${it}×" }, speeds.indexOf(s.speed)) {
                             s.speed = speeds[it]
@@ -143,33 +151,7 @@ internal fun PlayerTools(s: PlaybackSession, series: String?, close: () -> Unit)
                             }
                         }
                     }
-                    else -> {
-                        var limit by remember { mutableIntStateOf(prefs.getInt("limit", 512)) }
-                        var ahead by remember { mutableStateOf(prefs.getBoolean("ahead",true)) }
-                        var mobile by remember { mutableStateOf(prefs.getBoolean("mobile",false)) }
-                        var space by remember { mutableLongStateOf(-2) }
-                        LaunchedEffect(limit) { space = VideoCache.manage(activity) }
-                        Text("磁盘上限 · MiB")
-                        val limits = listOf(0,256,512,1024,2048)
-                        Choices(limits.map { if (it == 0) "关" else it.toString() }, limits.indexOf(limit)) {
-                            limit = limits[it]
-                            save("limit",limit)
-                        }
-                        Text(when (space) {
-                            -2L -> "读取中"
-                            -1L -> "缓存不可用"
-                            else -> "已用 ${displaySpace(space)}"
-                        })
-                        TextButton({ scope.launch { space = VideoCache.manage(activity, true) } }) { Text("清理视频缓存") }
-                        Text("提前加载")
-                        Choices(listOf("关闭","仅 Wi-Fi","所有网络"), if (!ahead) 0 else if (mobile) 2 else 1) {
-                            ahead = it != 0
-                            mobile = it == 2
-                            prefs.edit().putBoolean("ahead", ahead).putBoolean("mobile",mobile).apply()
-                            s.refreshPolicy()
-                        }
-                        Text("预加载最多约 120 秒，受码率和内存限制。关闭时仍保留正常播放缓冲。磁盘开关从下次起播生效，正在播放的内容可能重新写入。", style = MaterialTheme.typography.bodySmall)
-                    }
+                    else -> PlaybackCacheSettings(onReadAheadChanged = s::refreshPolicy)
                 }
                 if (message.isNotEmpty()) Text(message)
             }
@@ -177,26 +159,143 @@ internal fun PlayerTools(s: PlaybackSession, series: String?, close: () -> Unit)
     }, confirmButton = { TextButton(close) { Text("完成") } })
 }
 
+@Composable
+internal fun PlaybackCacheSettings(onReadAheadChanged: () -> Unit = {}) {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.playbackPreferences() }
+    val scope = rememberCoroutineScope()
+    var limit by remember { mutableIntStateOf(prefs.getInt("limit", 512)) }
+    var editingLimit by remember { mutableStateOf(false) }
+    var limitInput by remember { mutableStateOf("") }
+    var space by remember { mutableLongStateOf(-2) }
+    var clearing by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    var ahead by remember { mutableStateOf(prefs.getBoolean("ahead", true)) }
+    var mobile by remember { mutableStateOf(prefs.getBoolean("mobile", false)) }
+
+    LaunchedEffect(limit) { space = VideoCache.manage(context) }
+
+    fun applyLimit(value: Int) {
+        prefs.edit().putInt("limit", value).apply()
+        limit = value
+        editingLimit = false
+    }
+
+    Text("磁盘上限 · MiB")
+    val presetIndex = cacheLimitPresets.indexOf(limit)
+    val customLabel = if (presetIndex == -1) "自定义 $limit" else "自定义"
+    val selectedIndex = if (editingLimit || presetIndex == -1) cacheLimitPresets.size else presetIndex
+    Choices(cacheLimitPresets.map { if (it == 0) "关" else it.toString() } + customLabel, selectedIndex) { index ->
+        val preset = cacheLimitPresets.getOrNull(index)
+        if (preset != null) {
+            applyLimit(preset)
+        } else if (!editingLimit) {
+            limitInput = if (presetIndex == -1) limit.toString() else ""
+            editingLimit = true
+        }
+    }
+    if (editingLimit) {
+        val input = limitInput.trim()
+        val value = input.takeIf { it.all(Char::isDigit) }?.toIntOrNull()?.takeIf { it > 0 }
+        val invalid = input.isNotEmpty() && value == null
+        OutlinedTextField(
+            value = limitInput,
+            onValueChange = { limitInput = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("自定义磁盘上限") },
+            suffix = { Text("MiB") },
+            supportingText = if (invalid) { { Text("请输入 1 到 ${Int.MAX_VALUE} 的整数") } } else null,
+            singleLine = true,
+            isError = invalid,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { value?.let(::applyLimit) }),
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = { editingLimit = false }) { Text("取消") }
+            Button(onClick = { value?.let(::applyLimit) }, enabled = value != null) { Text("保存") }
+        }
+    }
+
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(when (space) {
+            -2L -> "读取中"
+            -1L -> "缓存不可用"
+            else -> "已用 ${displaySpace(space)}"
+        }, Modifier.weight(1f))
+        OutlinedButton(
+            onClick = { confirmClear = true },
+            enabled = space >= 0 && !clearing,
+            shape = HallmarkControlShape,
+        ) { Text(if (clearing) "清理中" else "清理视频缓存") }
+    }
+    Text("提前加载")
+    Choices(listOf("关闭", "仅 Wi-Fi", "所有网络"), if (!ahead) 0 else if (mobile) 2 else 1) {
+        ahead = it != 0
+        mobile = it == 2
+        prefs.edit().putBoolean("ahead", ahead).putBoolean("mobile", mobile).apply()
+        onReadAheadChanged()
+    }
+    Text("预加载最多约 120 秒，受码率和内存限制。关闭时仍保留正常播放缓冲。磁盘开关从下次起播生效，正在播放的内容可能重新写入。",
+        style = MaterialTheme.typography.bodySmall)
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("是否清除缓存？") },
+            text = { Text("这会清除所有影片的磁盘缓存。") },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (!confirmClear) return@TextButton
+                    confirmClear = false
+                    clearing = true
+                    scope.launch {
+                        try {
+                            space = VideoCache.manage(context, clear = true)
+                        } finally {
+                            clearing = false
+                        }
+                    }
+                }) { Text("确认清除", color = MaterialTheme.colorScheme.error) }
+            },
+        )
+    }
+}
+
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-internal fun VideoGestures(s: PlaybackSession, modifier: Modifier, tap: () -> Unit) {
+internal fun VideoGestures(
+    s: PlaybackSession,
+    modifier: Modifier,
+    onRightEdgeTap: (() -> Unit)? = null,
+    tap: () -> Unit,
+) {
     val a = checkNotNull(LocalActivity.current)
     val single by rememberUpdatedState(tap)
+    val rightEdgeTap by rememberUpdatedState(onRightEdgeTap)
     val audio = remember(a) { a.getSystemService(AudioManager::class.java) }
     val stream = AudioManager.STREAM_MUSIC
     var hint by remember(s) { mutableStateOf("") }
     var dragging by remember(s) { mutableStateOf(false) }
     LaunchedEffect(hint, dragging) { if (!dragging) { delay(900); hint = "" } }
     Box(modifier.pointerInput(s) {
-        detectTapGestures(onTap = { single() }, onDoubleTap = { s.togglePlay() }, onPress = {
+        fun handleRightEdgeTap(position: Offset): Boolean {
+            val action = rightEdgeTap ?: return false
+            if (position.x < size.width - 72.dp.toPx()) return false
+            action()
+            return true
+        }
+        detectTapGestures(onTap = { if (!handleRightEdgeTap(it)) single() },
+            onDoubleTap = { if (!handleRightEdgeTap(it)) s.togglePlay() }, onPress = {
             try { tryAwaitRelease() } finally {
                 s.player?.setPlaybackSpeed(s.speed)
                 dragging = false
             }
         }, onLongPress = {
-            s.player?.setPlaybackSpeed(3f)
+            s.player?.setPlaybackSpeed(LONG_PRESS_SPEED.toFloat())
             dragging = true
-            hint = "3× 快进"
+            hint = "${LONG_PRESS_SPEED}× 快进"
         })
     }.pointerInput(s) {
         var left = false

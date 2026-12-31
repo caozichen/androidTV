@@ -33,6 +33,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+private val compactWordmark = HallmarkWordmark.copy(fontSize = 21.sp, lineHeight = 24.sp, letterSpacing = 0.sp)
 
 @Composable
 internal fun CatalogScreen(state: CatalogState) {
@@ -45,7 +48,7 @@ internal fun CatalogScreen(state: CatalogState) {
     var showProgress by rememberSaveable { mutableStateOf(false) }
     val player = state.player
     val hit = state.detail
-    BackHandler(enabled = player == null && (hit != null || state.environment), onBack = state::back)
+    BackHandler(enabled = player == null && (hit != null || state.settingsPage != null), onBack = state::back)
     when {
         player != null -> {
             val line = if (player.ref == null) null else state.lines.getOrNull(state.lineIndex)
@@ -67,8 +70,10 @@ internal fun CatalogScreen(state: CatalogState) {
             )
         }
         state.managing -> SourceManagerScreen(state, state::back)
-        state.environment -> EnvironmentScreen(onBack = state::back)
+        state.settingsPage == SettingsPage.ENVIRONMENT -> EnvironmentScreen(onBack = state::back)
+        state.settingsPage == SettingsPage.CACHE -> SettingsScreen(state::back, state::openEnvironmentCheck)
         else -> Surface(Modifier.fillMaxSize()) {
+            val compactHeader = isLandscapeLayout()
             val sources = remember(state.managerRows) { state.managerRows.associateBy { it.id } }
             val repeated = remember(sources) { sources.values.groupingBy { it.name }.eachCount().filterValues { it > 1 }.keys }
             val sourceLabel = { record: WatchRecord -> historySourceLabel(record, sources, repeated) }
@@ -96,13 +101,14 @@ internal fun CatalogScreen(state: CatalogState) {
                 } else state.choosingSource || state.lines.isNotEmpty(),
                 mainScroll = if (hit == null) homeScroll else if (state.choosingSource) switchScroll else detailScroll,
                 controlsScroll = if (hit == null) controlsScroll else introScroll,
-                header = { CatalogHeader(state, isDetail = hit != null) },
+                header = { CatalogHeader(state, filmTitle = hit?.film?.title, compact = compactHeader) },
+                compactHeader = compactHeader,
                 maxControlsWidth = if (hit == null) 520.dp else 1112.dp,
                 controls = {
                     if (hit == null) {
                         homeControls(state, showSources) { showSources = !showSources }
                     } else {
-                        item(key = "film-intro") { FilmIntroduction(state, hit, sourceLabel) }
+                        item(key = "film-intro") { FilmIntroduction(state, hit, sourceLabel, showTitle = !compactHeader) }
                     }
                 },
             ) { wide, columns ->
@@ -128,6 +134,7 @@ private fun CatalogLayout(
     mainScroll: LazyListState,
     controlsScroll: LazyListState,
     header: @Composable () -> Unit,
+    compactHeader: Boolean,
     maxControlsWidth: Dp,
     controls: LazyListScope.() -> Unit,
     content: LazyListScope.(wide: Boolean, columns: Int) -> Unit,
@@ -139,7 +146,8 @@ private fun CatalogLayout(
         val expanded = maxWidth >= 850.dp
         val wide = maxWidth >= 600.dp
         val gutter = if (expanded) 44.dp else if (wide) 36.dp else 24.dp
-        val top = if (wide) 24.dp else 20.dp
+        val top = if (compactHeader) 0.dp else if (wide) 24.dp else 20.dp
+        val headerGap = if (compactHeader) LandscapeHeaderContentGap else 24.dp
         val gap = if (expanded) 36.dp else 24.dp
         val columns = if (expanded) 4 else if (wide) 3 else 2
         val catalogWidth = maxWidth.coerceAtMost(1112.dp)
@@ -151,7 +159,7 @@ private fun CatalogLayout(
             Column(frame.padding(top = top)) {
                 header()
                 Row(
-                    modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 24.dp),
+                    modifier = Modifier.fillMaxWidth().weight(1f).padding(top = headerGap),
                     horizontalArrangement = Arrangement.spacedBy(gap),
                 ) {
                     LazyColumn(
@@ -178,7 +186,7 @@ private fun CatalogLayout(
                 contentPadding = PaddingValues(top = top, bottom = 32.dp),
             ) {
                 item(key = "catalog-header") { header() }
-                item(key = "catalog-controls-gap") { Spacer(Modifier.height(24.dp)) }
+                item(key = "catalog-controls-gap") { Spacer(Modifier.height(headerGap)) }
                 controls()
                 content(false, columns)
             }
@@ -187,12 +195,22 @@ private fun CatalogLayout(
 }
 
 @Composable
-private fun CatalogHeader(state: CatalogState, isDetail: Boolean) {
+private fun CatalogHeader(state: CatalogState, filmTitle: String?, compact: Boolean) {
+    val backLabel = if (state.choosingSource) "返回详情" else "返回搜索"
     Column {
-        if (isDetail) {
-            TextButton(onClick = state::back, shape = MaterialTheme.shapes.small) {
-                Text(if (state.choosingSource) "返回详情" else "返回搜索")
+        if (compact) {
+            CompactLandscapeHeader {
+                if (filmTitle == null) {
+                    Text("LibreTV", Modifier.weight(1f).semantics { heading() }, style = compactWordmark)
+                    CompactHeaderAction("设置", onClick = state::openSettings)
+                } else {
+                    CompactHeaderAction(backLabel, onClick = state::back)
+                    Spacer(Modifier.weight(1f))
+                    CompactHeaderTitle(filmTitle)
+                }
             }
+        } else if (filmTitle != null) {
+            TextButton(onClick = state::back, shape = MaterialTheme.shapes.small) { Text(backLabel) }
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp),
@@ -202,10 +220,10 @@ private fun CatalogHeader(state: CatalogState, isDetail: Boolean) {
                 Text(
                     "LibreTV",
                     modifier = Modifier.weight(1f).semantics { heading() },
-                    style = MaterialTheme.typography.displaySmall,
+                    style = HallmarkWordmark,
                 )
-                TextButton(onClick = { state.environment = true }, shape = MaterialTheme.shapes.small) {
-                    Text("环境检查")
+                TextButton(onClick = state::openSettings, shape = MaterialTheme.shapes.small) {
+                    Text("设置")
                 }
             }
         }
@@ -461,9 +479,9 @@ private fun LazyListScope.homeContent(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FilmIntroduction(state: CatalogState, hit: FilmHit, sourceLabel: (WatchRecord) -> String) {
+private fun FilmIntroduction(state: CatalogState, hit: FilmHit, sourceLabel: (WatchRecord) -> String, showTitle: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
+        if (showTitle) Text(
             hit.film.title,
             style = MaterialTheme.typography.headlineLarge,
             modifier = Modifier.semantics { heading() },

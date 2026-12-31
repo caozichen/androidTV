@@ -42,7 +42,7 @@ cd androidTV
 2. 打开 **SDK Manager**，安装 API 36、Build Tools 36.0.0 和 Platform-Tools。Gradle 设置选择项目的 **Wrapper**，Gradle JDK 选择 **Embedded JDK / jbr-25**，等待 Gradle Sync 完成。
 3. 在 **Device Manager** 新建一个 API 36 手机 AVD。系统镜像架构选择宿主机支持的架构，例如 Apple Silicon 上的 ARM64。也可以连接已开启 USB 调试、授权本机的 Android 8.0 或以上真机。
 4. 在 **Build Variants** 选择 `debug`，选中 `app` 运行。桌面图标显示「LibreTV 调试版」。Gradle 会使用本机调试密钥，正式签名材料只在构建签名发行包时使用。
-5. 首页点「环境检查」确认 Room 与 Media3 初始化，返回首页后点「播放对照样片」验证离线实际播放。
+5. 打开首页「设置 → 环境检查」确认 Room 与 Media3 初始化，返回首页后点「播放对照样片」验证离线实际播放。
 
 ### 从终端构建
 
@@ -121,8 +121,8 @@ adb -s emulator-5554 shell am start -W -n dev.libretv.android.debug/dev.libretv.
 - 搜索历史保留最近 12 个去重词，可在首页清空。按规范化标题与年份聚合，年份缺失时分别展示。详情页倒序只改变显示顺序。换源页可测试各源首条候选的首集首包，HLS 测清单，结果不代表视频带宽。
 - 管理页可批量检测目录、排序并确认停用失败源。导出 JSON 包含完整地址与参数，请妥善保管。编辑端点会改变来源身份，旧进度仍属于原端点。优先使用 CMS JSON。详情接口直接返回 HTML，或已匹配条目给出同域网页链接时，尝试提取静态 HTTPS MP4 和 M3U8 直链。不会执行网页脚本。
 - 在「播放设置」切换 0.5–3 倍速、连播、画面比例和缓存策略。这些偏好在本机保存。可按来源与影片设置片头、片尾各 0–180 秒，合计不小于片长时不跳。音轨、字幕和清晰度取决于播放流，手动选轨只作用于当前播放会话。支持画中画的系统提供手动入口。
-- 双击播放或暂停，长按临时 3 倍速。左右滑动定位，左侧上下滑改变窗口亮度，右侧调节设备媒体音量。全屏可锁定触控，点解锁或按返回键解除。
-- 默认视频磁盘上限 512 MiB，可关或选 256、512、1024、2048 MiB，最近最少使用的片段先淘汰。磁盘开关从下一次起播生效。普通播放以 15 秒为缓冲目标，默认仅 Wi-Fi 增加到 120 秒，受码率、内存和分片长度影响。时间轴细线指示连续缓冲位置。开启所有网络预加载会增加移动数据用量。
+- 双击播放或暂停，长按临时 2 倍速，松手恢复原速度。左右滑动定位，左侧上下滑改变窗口亮度，右侧调节设备媒体音量。全屏时点画面右边缘显示锁屏图标，再点即可锁定触控。锁屏后点画面显示解锁图标，点图标解除。
+- 首页「设置」和播放器的「缓存」标签共用缓存参数。默认视频磁盘上限 512 MiB，可关闭、选 256、512、1024、2048 MiB 或输入自定义正整数，最近最少使用的片段先淘汰。磁盘开关从下一次起播生效。普通播放以 15 秒为缓冲目标，默认仅 Wi-Fi 增加到 120 秒，受码率、内存和分片长度影响。时间轴细线指示连续缓冲位置。开启所有网络预加载会增加移动数据用量。
 - 视频缓存位于应用私有缓存目录，含媒体数据和索引，系统可回收。HLS 清单和密钥不写入视频缓存。清理时正在播放的下载可能继续写入。能否重复利用片段取决于相同 URL 和字节范围，无法保证任意位置秒播。
 - Release 默认开启 R8 和资源裁剪。仅演练包可附加 `-PlibretvBaseline=true` 做体积对照，保留外部签名校验。归档 APK 时同时保留对应的 `app/build/outputs/mapping/release/mapping.txt`。
 
@@ -189,7 +189,7 @@ flowchart TD
 
 ## 项目结构
 
-界面使用 Compose Material 3，标题使用 Instrument Serif，正文使用 Source Sans 3，字体和 SIL Open Font License 随应用打包。[主题实现](app/src/main/java/dev/libretv/android/HallmarkTheme.kt) · [Instrument Serif 许可证](app/src/main/assets/font-licenses/instrument-serif.txt) · [Source Sans 3 许可证](app/src/main/assets/font-licenses/source-sans-3.txt)
+界面使用 Compose Material 3，文字采用 Android 系统无衬线字体，简体中文界面使用 `zh-CN` 字形。LibreTV 字标使用 Instrument Serif，字体和 SIL Open Font License 随应用打包。[主题实现](app/src/main/java/dev/libretv/android/HallmarkTheme.kt) · [Instrument Serif 许可证](app/src/main/assets/font-licenses/instrument-serif.txt)
 
 ```text
 .

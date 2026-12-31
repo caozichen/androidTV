@@ -89,6 +89,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 internal fun EnvironmentScreen(onBack: () -> Unit) {
+    val landscape = isLandscapeLayout()
     val context = LocalContext.current.applicationContext
     val pending = stringResource(R.string.pending)
     var databaseResult by remember { mutableStateOf(pending) }
@@ -107,20 +108,32 @@ internal fun EnvironmentScreen(onBack: () -> Unit) {
                 modifier = Modifier.widthIn(max = 720.dp)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(start = 24.dp, end = 24.dp, top = if (landscape) 0.dp else 20.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(if (landscape) LandscapeHeaderContentGap else 12.dp),
             ) {
-                TextButton(onClick = onBack, shape = HallmarkControlShape) { Text("返回点播") }
-                HorizontalDivider()
-                Text(stringResource(R.string.app_name), Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.headlineSmall)
-                Text(stringResource(R.string.stage_title), style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(12.dp))
-                Text(stringResource(R.string.database_title), style = MaterialTheme.typography.titleMedium)
-                Text(databaseResult, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(8.dp))
-                Text(stringResource(R.string.player_title), style = MaterialTheme.typography.titleMedium)
-                Text(playerResult, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (landscape) {
+                    Column {
+                        CompactLandscapeHeader {
+                            CompactHeaderAction("返回设置", onClick = onBack)
+                            CompactHeaderTitle(stringResource(R.string.stage_title), Modifier.weight(1f))
+                        }
+                        HorizontalDivider()
+                    }
+                } else {
+                    TextButton(onClick = onBack, shape = HallmarkControlShape) { Text("返回设置") }
+                    HorizontalDivider()
+                    Text(stringResource(R.string.app_name), Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.headlineSmall)
+                    Text(stringResource(R.string.stage_title), style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(12.dp))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(stringResource(R.string.database_title), style = MaterialTheme.typography.titleMedium)
+                    Text(databaseResult, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    Text(stringResource(R.string.player_title), style = MaterialTheme.typography.titleMedium)
+                    Text(playerResult, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }

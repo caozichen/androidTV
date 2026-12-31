@@ -16,6 +16,7 @@ import kotlinx.coroutines.awaitAll
 import org.json.JSONArray
 
 internal const val SAMPLE = "航拍中国"
+internal enum class SettingsPage { CACHE, ENVIRONMENT }
 internal data class VideoRef(val sourceId: String, val vodId: String)
 internal data class EpisodeRef(val video: VideoRef, val lineId: String, val episodeId: String)
 internal data class PlaybackSelection(
@@ -49,7 +50,12 @@ internal class CatalogState(app: Application, private val savedState: SavedState
     private var manuallyChosenLine = false
     private var pendingEpisodeChoice by mutableStateOf(false)
     var managing by mutableStateOf(false)
-    var environment by mutableStateOf(false)
+    var settingsPage by mutableStateOf<SettingsPage?>(null)
+        private set
+
+    fun openSettings() { settingsPage = SettingsPage.CACHE }
+
+    fun openEnvironmentCheck() { settingsPage = SettingsPage.ENVIRONMENT }
     private val uiPrefs = app.getSharedPreferences("browse", 0)
     var terms by mutableStateOf(runCatching {
         val list = JSONArray(uiPrefs.getString("terms", "[]"))
@@ -154,7 +160,7 @@ internal class CatalogState(app: Application, private val savedState: SavedState
             val ref = EpisodeRef(VideoRef(parts[0], parts[1]), parts[2], parts[3])
             val entry = history.progress(ref) ?: history.latest(ref.video).first()
             savedState.remove<ArrayList<String>>("playingRef")
-            if (entry != null && detail == null && !managing && !environment) openHistory(entry, ref, true)
+            if (entry != null && detail == null && !managing && settingsPage == null) openHistory(entry, ref, true)
         }
     }
 
@@ -553,7 +559,8 @@ internal class CatalogState(app: Application, private val savedState: SavedState
             player != null -> player = null
             choosingSource -> { probe?.cancel(); choosingSource = false }
             managing -> { closeManager(); managing = false }
-            environment -> environment = false
+            settingsPage == SettingsPage.ENVIRONMENT -> settingsPage = SettingsPage.CACHE
+            settingsPage == SettingsPage.CACHE -> settingsPage = null
             else -> {
                 detailGeneration++
                 detailRequest?.cancel()

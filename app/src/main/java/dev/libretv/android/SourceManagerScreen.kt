@@ -30,7 +30,9 @@ import androidx.compose.ui.unit.sp
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SourceManagerScreen(state: CatalogState, onBack: () -> Unit) {
+    val landscape = isLandscapeLayout()
     val preview = state.preview
+    val pageTitle = if (preview == null) "点播源管理" else "导入预览"
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirm by rememberSaveable { mutableStateOf("") }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) {
@@ -58,26 +60,31 @@ internal fun SourceManagerScreen(state: CatalogState, onBack: () -> Unit) {
         ) {
             Column(
                 Modifier.widthIn(max = 720.dp).fillMaxSize()
-                    .padding(start = 24.dp, top = 20.dp, end = 24.dp, bottom = 32.dp),
+                    .padding(start = 24.dp, top = if (landscape) 0.dp else 20.dp, end = 24.dp, bottom = 32.dp),
             ) {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 57.dp).padding(bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    TextButton(
-                        onClick = back,
-                        modifier = Modifier.widthIn(min = 58.dp),
-                        enabled = preview == null || !state.busy,
-                        shape = MaterialTheme.shapes.small,
-                    ) { Text("返回") }
-                    Text(
-                        if (preview == null) "点播源管理" else "导入预览",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
+                val canGoBack = preview == null || !state.busy
+                if (landscape) {
+                    CompactLandscapeHeader {
+                        CompactHeaderAction("返回", onClick = back, enabled = canGoBack)
+                        CompactHeaderTitle(pageTitle, Modifier.weight(1f))
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 57.dp).padding(bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        TextButton(
+                            onClick = back,
+                            modifier = Modifier.widthIn(min = 58.dp),
+                            enabled = canGoBack,
+                            shape = MaterialTheme.shapes.small,
+                        ) { Text("返回") }
+                        Text(pageTitle, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                    }
                 }
                 HorizontalDivider()
+                if (landscape) Spacer(Modifier.height(LandscapeHeaderContentGap))
                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (state.migrationWarning.isNotBlank()) Text(
                     state.migrationWarning,
@@ -98,7 +105,7 @@ internal fun SourceManagerScreen(state: CatalogState, onBack: () -> Unit) {
                 } else {
                     val rows = state.managerRows
                     FlowRow(
-                        modifier = Modifier.padding(top = 12.dp),
+                        modifier = Modifier.padding(top = if (landscape) 0.dp else 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {

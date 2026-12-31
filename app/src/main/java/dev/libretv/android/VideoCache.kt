@@ -23,6 +23,8 @@ import java.io.File
 import java.util.TreeSet
 
 internal const val MIB = 1048576L
+internal fun Context.playbackPreferences() = getSharedPreferences("play", Context.MODE_PRIVATE)
+
 internal fun bufferSeconds(prefetch: Boolean, wifi: Boolean, allowMobile: Boolean) =
     if (prefetch && (wifi || allowMobile)) 120 else 15
 
@@ -74,7 +76,7 @@ internal object VideoCache {
     @Synchronized private fun open(context: Context): SimpleCache {
         val app = context.applicationContext
         return instance ?: run {
-            eviction.limit = app.getSharedPreferences("play", 0).getInt("limit", 512) * MIB
+            eviction.limit = app.playbackPreferences().getInt("limit", 512) * MIB
             SimpleCache(File(app.cacheDir, "episodes"), eviction, StandaloneDatabaseProvider(app))
                 .also { instance = it }
         }
@@ -85,7 +87,7 @@ internal object VideoCache {
             val cache = open(context)
             synchronized(cache) {
                 cache.checkInitialization()
-                eviction.limit = context.getSharedPreferences("play", 0).getInt("limit", 512) * MIB
+                eviction.limit = context.playbackPreferences().getInt("limit", 512) * MIB
                 if (clear) cache.keys.toList().forEach(cache::removeResource)
                 eviction.trim(cache)
                 cache.cacheSpace

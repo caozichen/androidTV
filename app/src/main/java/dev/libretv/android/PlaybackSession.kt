@@ -79,7 +79,7 @@ internal class PlaybackSession(
     private val onCheckpoint: (Long, Long, Boolean) -> Unit,
     private val refreshUrl: (suspend () -> String?)?,
 ) {
-    val prefs = context.getSharedPreferences("play", 0)
+    val prefs = context.playbackPreferences()
     var speed by mutableStateOf(prefs.getFloat("speed", 1f))
     var autoNext by mutableStateOf(prefs.getBoolean("next", false))
     var resize by mutableIntStateOf(prefs.getInt("resize", 0))

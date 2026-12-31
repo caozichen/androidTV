@@ -1,26 +1,35 @@
 package dev.libretv.android
 
-import android.content.Context
-import android.graphics.Typeface
-import android.os.Build
-import androidx.annotation.RequiresApi
+import android.content.res.Configuration
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -29,6 +38,7 @@ internal val HallmarkPanelShape = RoundedCornerShape(16.dp)
 internal val HallmarkTheatre = Color(0xFF12150C)
 internal val HallmarkTheatreText = Color(0xFFFBF8F2)
 internal val HallmarkTheatreScrim = Color(0xE00A0C07)
+internal val LandscapeHeaderContentGap = 18.dp
 
 private val lightPaper = Color(0xFFFBF8F2)
 private val lightWell = Color(0xFFF4F0E4)
@@ -78,65 +88,85 @@ private val hallmarkDark = darkColorScheme(
     inverseSurface = lightPaper, inverseOnSurface = lightInk, inversePrimary = lightMoss,
 )
 
-@OptIn(ExperimentalTextApi::class)
-private val hallmarkBody = FontFamily(
-    Font(R.font.source_sans_3, FontWeight.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
-    Font(R.font.source_sans_3, FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
-    Font(R.font.source_sans_3, FontWeight.SemiBold, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
-    Font(R.font.source_sans_3, FontWeight.Bold, variationSettings = FontVariation.Settings(FontVariation.weight(700))),
+internal val HallmarkWordmark = TextStyle(
+    fontFamily = FontFamily(Font(R.font.instrument_serif)),
+    fontSize = 43.sp,
+    lineHeight = 46.sp,
+    letterSpacing = (-0.6f).sp,
 )
 
-@RequiresApi(Build.VERSION_CODES.Q)
-private fun androidReadingFont(context: Context): FontFamily {
-    val font = android.graphics.fonts.Font.Builder(context.resources, R.font.instrument_serif).build()
-    val family = android.graphics.fonts.FontFamily.Builder(font).build()
-    // Android supplies locale-appropriate CJK glyphs for titles outside Instrument Serif's repertoire.
-    // Use a sans-serif CJK fallback so Chinese glyphs do not suddenly become
-    // visibly heavier than the Latin Instrument Serif title on phones.
-    return FontFamily(Typeface.CustomFallbackBuilder(family).setSystemFallback("sans-serif").build())
+@Composable
+internal fun isLandscapeLayout() = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+@Composable
+internal fun CompactLandscapeHeader(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier.fillMaxWidth().padding(top = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
 }
 
-private fun readingStyle(family: FontFamily, size: Int, lineHeight: Int, tracking: Float = 0f) =
-    TextStyle(fontFamily = family, fontSize = size.sp, lineHeight = lineHeight.sp, letterSpacing = tracking.sp)
+@Composable
+internal fun CompactHeaderAction(label: String, onClick: () -> Unit, enabled: Boolean = true) {
+    val colors = MaterialTheme.colorScheme
+    Text(
+        label,
+        modifier = Modifier.clip(MaterialTheme.shapes.small)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 2.dp),
+        style = MaterialTheme.typography.labelLarge,
+        color = if (enabled) colors.primary else colors.onSurface.copy(alpha = .38f),
+        maxLines = 1,
+    )
+}
 
-private fun hallmarkTypography(reading: FontFamily): Typography {
+@Composable
+internal fun CompactHeaderTitle(title: String, modifier: Modifier = Modifier) {
+    Text(
+        title,
+        modifier.semantics { heading() },
+        style = MaterialTheme.typography.titleMedium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+private val interfaceLocales = LocaleList("zh-CN")
+
+private fun TextStyle.interfaceStyle() = copy(
+    fontFamily = FontFamily.SansSerif,
+    localeList = interfaceLocales,
+    letterSpacing = 0.sp,
+)
+
+private val hallmarkTypography = run {
     val defaults = Typography()
-    return Typography(
-        displayLarge = readingStyle(reading, 57, 64),
-        displayMedium = readingStyle(reading, 45, 51),
-        displaySmall = readingStyle(reading, 43, 46, -1.9f),
-        headlineLarge = readingStyle(reading, 33, 40, -1f),
-        headlineMedium = readingStyle(reading, 29, 36),
-        headlineSmall = readingStyle(reading, 28, 35),
-        titleLarge = readingStyle(reading, 22, 29),
-        // Keep every non-display style on the same bundled family. Material 3
-        // otherwise mixes platform fallback glyphs and synthetic bold on small
-        // screens, which makes adjacent Chinese labels look inconsistent.
-        titleMedium = defaults.titleMedium.copy(fontFamily = hallmarkBody, letterSpacing = 0.sp),
-        titleSmall = defaults.titleSmall.copy(fontFamily = hallmarkBody, letterSpacing = 0.sp),
-        bodyLarge = defaults.bodyLarge.copy(fontFamily = hallmarkBody, letterSpacing = 0.sp),
-        bodyMedium = defaults.bodyMedium.copy(fontFamily = hallmarkBody, letterSpacing = 0.sp),
-        bodySmall = defaults.bodySmall.copy(fontFamily = hallmarkBody, letterSpacing = 0.sp),
-        labelLarge = defaults.labelLarge.copy(fontFamily = hallmarkBody, letterSpacing = 0.sp),
-        labelMedium = defaults.labelMedium.copy(fontFamily = hallmarkBody, letterSpacing = 0.sp),
-        labelSmall = defaults.labelSmall.copy(fontFamily = hallmarkBody, letterSpacing = 0.sp),
+    Typography(
+        displayLarge = defaults.displayLarge.interfaceStyle(),
+        displayMedium = defaults.displayMedium.interfaceStyle(),
+        displaySmall = defaults.displaySmall.interfaceStyle(),
+        headlineLarge = defaults.headlineLarge.interfaceStyle().copy(fontWeight = FontWeight.Medium),
+        headlineMedium = defaults.headlineMedium.interfaceStyle().copy(fontWeight = FontWeight.Medium),
+        headlineSmall = defaults.headlineSmall.interfaceStyle().copy(fontWeight = FontWeight.Medium),
+        titleLarge = defaults.titleLarge.interfaceStyle().copy(fontWeight = FontWeight.Medium),
+        titleMedium = defaults.titleMedium.interfaceStyle(),
+        titleSmall = defaults.titleSmall.interfaceStyle(),
+        bodyLarge = defaults.bodyLarge.interfaceStyle(),
+        bodyMedium = defaults.bodyMedium.interfaceStyle().copy(fontSize = 15.sp, lineHeight = 22.sp),
+        bodySmall = defaults.bodySmall.interfaceStyle().copy(fontSize = 13.sp, lineHeight = 18.sp),
+        labelLarge = defaults.labelLarge.interfaceStyle(),
+        labelMedium = defaults.labelMedium.interfaceStyle().copy(fontSize = 13.sp, lineHeight = 18.sp),
+        labelSmall = defaults.labelSmall.interfaceStyle(),
     )
 }
 
 @Composable
 internal fun HallmarkTheme(content: @Composable () -> Unit) {
-    val context = LocalContext.current
-    val typography = remember(context) {
-        val reading = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            androidReadingFont(context)
-        } else {
-            FontFamily(Font(R.font.instrument_serif))
-        }
-        hallmarkTypography(reading)
-    }
     MaterialTheme(
         colorScheme = if (isSystemInDarkTheme()) hallmarkDark else hallmarkLight,
-        typography = typography,
+        typography = hallmarkTypography,
         shapes = Shapes(small = HallmarkControlShape, medium = HallmarkPanelShape, large = HallmarkPanelShape),
         content = content,
     )
